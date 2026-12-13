@@ -1,0 +1,402 @@
+import React, { useRef, useState } from 'react';
+import {
+  UploadCloud,
+  Sparkles,
+  Loader2,
+  AlertTriangle,
+  CheckCircle2,
+  FileSpreadsheet,
+} from 'lucide-react';
+import { useData } from '../context/DataContext';
+import { supabase } from '../lib/supabase';
+import { analyzeStatement, isAiWorkerConfigured, uploadReceiptFile } from '../lib/ai';
+import { SOURCE_LABELS, formatCurrency, getErrorMessage } from '../lib/icons';
+import type { TransactionSource } from '../types/database';
+
+interface ReviewRow {
+  rowId: string;
+  selected: boolean;
+  isDuplicate: boolean;
+  date: string;
+  note: string;
+  amount: number;
+  childSelection: string; // child_id or 'BOTH'
+  categoryId: string;
+  source: TransactionSource;
+}
+
+export function ImportPage() {
+  const { childrenList, categories, transactions, refreshData, showToast } = useData();
+  const [dragging, setDragging] = useState(false);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [statementPath, setStatementPath] = useState<string | null>(null);
+  const [fileName, setFileName] = useState<string | null>(null);
+  const [rows, setRows] = useState<ReviewRow[]>([]);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const checkDuplicate = (date: string, amount: number): boolean => {
+    if (!date) return false;
+    const month = date.slice(0, 7);
+    return transactions.some((tx) => {
+      if (tx.date.slice(0, 7) !== month) return false;
+      const sameFull = Math.abs(tx.total_amount - amount) < 0.02;
+      const sameHalf = Math.abs(tx.total_amount - amount / 2) < 0.02;
+      return sameFull || sameHalf;
+    });
+  };
+
+  const processFile = async (file: File) => {
+    if (!isAiWorkerConfigured) {
+      showToast('VITE_AI_WORKER_URL ist nicht konfiguriert.', 'error');
+      return;
+    }
+
+    setAnalyzing(true);
+    setFileName(file.name);
+    setRows([]);
+
+    try {
+      const uploadedPath = await uploadReceiptFile(file, 'statements');
+      setStatementPath(uploadedPath);
+
+      const res = await analyzeStatement(file, childrenList, categories);
+      const defaultChildId = childrenList[0]?.id ?? '';
+      const defaultCatId = categories[0]?.id ?? '';
+
+      const mapped: ReviewRow[] = (res.items ?? []).map((item, idx) => {
+        const isDuplicate = checkDuplicate(item.date, Number(item.amount) || 0);
+        const validChild = childrenList.some((c) => c.id === item.suggested_child_id)
+          ? item.suggested_child_id
+          : defaultChildId;
+        const validCat = categories.some((c) => c.id === item.suggested_category_id)
+          ? item.suggested_category_id
+          : defaultCatId;
+
+        return {
+          rowId: `${Date.now()}-${idx}`,
+          selected: !isDuplicate,
+          isDuplicate,
+          date: item.date || new Date().toISOString().slice(0, 10),
+          note: item.note || '',
+          amount: Number(item.amount) || 0,
+          childSelection:
+            item.split_both && childrenList.length >= 2 ? 'BOTH' : validChild,
+          categoryId: validCat,
+          source: item.source || 'eltern',
+        };
+      });
+
+      setRows(mapped);
+      if (mapped.length === 0) {
+        showToast('Keine kinderbezogenen Buchungen im Auszug erkannt.', 'info');
+      } else {
+        showToast(`${mapped.length} relevante Buchungen erkannt.`, 'success');
+      }
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Analyse fehlgeschlagen',
+        'error'
+      );
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setDragging(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) processFile(file);
+  };
+
+  const updateRow = (rowId: string, patch: Partial<ReviewRow>) => {
+    setRows((prev) => prev.map((r) => (r.rowId === rowId ? { ...r, ...patch } : r)));
+  };
+
+  const handleBookSelected = async () => {
+    const activeRows = rows.filter((r) => r.selected && r.amount > 0);
+    if (activeRows.length === 0) {
+      showToast('Keine gültigen Zeilen ausgewählt.', 'info');
+      return;
+    }
+
+    if (childrenList.length === 0) {
+      showToast('Bitte zuerst Kinder in den Einstellungen anlegen.', 'error');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const inserts: Array<Record<string, unknown>> = [];
+
+      for (const row of activeRows) {
+        if (row.childSelection === 'BOTH' && childrenList.length >= 2) {
+          const halfAmount = Number((row.amount / 2).toFixed(2));
+          for (const child of childrenList.slice(0, 2)) {
+            inserts.push({
+              child_id: child.id,
+              category_id: row.categoryId || null,
+              date: row.date,
+              source: row.source,
+              quantity: 1,
+              unit_price: halfAmount,
+              note: row.note ? `${row.note} (50/50 Split)` : '50/50 Split',
+              receipt_path: statementPath,
+              ai_extracted: true,
+              is_recurring_instance: false,
+            });
+          }
+        } else {
+          inserts.push({
+            child_id: row.childSelection || childrenList[0].id,
+            category_id: row.categoryId || null,
+            date: row.date,
+            source: row.source,
+            quantity: 1,
+            unit_price: row.amount,
+            note: row.note || null,
+            receipt_path: statementPath,
+            ai_extracted: true,
+            is_recurring_instance: false,
+          });
+        }
+      }
+
+      const { error } = await supabase.from('transactions').insert(inserts);
+      if (error) throw error;
+
+      showToast(`${inserts.length} Buchung(en) erfolgreich importiert!`, 'success');
+      setRows([]);
+      setFileName(null);
+      setStatementPath(null);
+      await refreshData();
+    } catch (err) {
+      showToast(
+        getErrorMessage(err, 'Import fehlgeschlagen'),
+        'error'
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const selectedCount = rows.filter((r) => r.selected).length;
+
+  return (
+    <div className="space-y-6">
+      <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 shadow-xs">
+        <div className="flex items-center gap-2.5 mb-2">
+          <div className="p-2 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400">
+            <FileSpreadsheet className="w-5 h-5" />
+          </div>
+          <div>
+            <h1 className="text-lg font-extrabold text-slate-900 dark:text-white">
+              Kontoauszug importieren
+            </h1>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              KI filtert automatisch Haushaltsausgaben heraus und erkennt Kinder-Unterstützungen.
+            </p>
+          </div>
+        </div>
+
+        {/* Drag & Drop Zone */}
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={handleDrop}
+          onClick={() => !analyzing && fileInputRef.current?.click()}
+          className={`mt-4 border-2 border-dashed rounded-3xl p-8 text-center cursor-pointer transition-all ${
+            dragging
+              ? 'border-blue-500 bg-blue-50/70 dark:bg-blue-950/40'
+              : 'border-slate-300 dark:border-slate-700 hover:border-blue-400 bg-slate-50/70 dark:bg-slate-800/40'
+          }`}
+        >
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".pdf,.csv,application/pdf,text/csv"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (f) processFile(f);
+            }}
+            className="hidden"
+          />
+
+          {analyzing ? (
+            <div className="flex flex-col items-center gap-3">
+              <Loader2 className="w-10 h-10 text-blue-600 animate-spin" />
+              <p className="font-semibold text-sm text-slate-700 dark:text-slate-200">
+                Analysiere {fileName}...
+              </p>
+              <p className="text-xs text-slate-500">
+                Kontoauszug wird hochgeladen und per KI ausgewertet.
+              </p>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center gap-2.5">
+              <UploadCloud className="w-10 h-10 text-blue-600 dark:text-blue-400" />
+              <p className="font-bold text-sm text-slate-800 dark:text-slate-100">
+                PDF oder CSV hier ablegen oder antippen
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                <Sparkles className="w-3.5 h-3.5 text-blue-500" />
+                Inklusive automatischem Dauerauftrags- & Duplikat-Check
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Review-Liste */}
+      {rows.length > 0 && (
+        <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 shadow-xs space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                Review-Liste ({selectedCount} von {rows.length} ausgewählt)
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Prüfe und passe die erkannten Einträge vor dem Verbuchen an.
+              </p>
+            </div>
+
+            <button
+              onClick={handleBookSelected}
+              disabled={saving || selectedCount === 0}
+              className="px-5 py-3 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm shadow-md shadow-blue-600/20 disabled:opacity-50 flex items-center justify-center gap-2"
+            >
+              {saving ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4" />
+              )}
+              <span>Ausgewählte verbuchen ({selectedCount})</span>
+            </button>
+          </div>
+
+          <div className="space-y-3">
+            {rows.map((row) => (
+              <div
+                key={row.rowId}
+                className={`p-4 rounded-2xl border transition-all ${
+                  row.selected
+                    ? 'border-blue-200 dark:border-blue-800/70 bg-blue-50/30 dark:bg-blue-950/20'
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 opacity-75'
+                }`}
+              >
+                <div className="flex items-start gap-3">
+                  <input
+                    type="checkbox"
+                    checked={row.selected}
+                    onChange={(e) =>
+                      updateRow(row.rowId, { selected: e.target.checked })
+                    }
+                    className="mt-1.5 w-5 h-5 rounded accent-blue-600 shrink-0"
+                  />
+
+                  <div className="flex-1 space-y-3">
+                    {row.isDuplicate && (
+                      <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-200 text-xs font-semibold">
+                        <AlertTriangle className="w-3.5 h-3.5" />
+                        <span>Möglicher Dauerauftrag / Duplikat</span>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                      <input
+                        type="date"
+                        value={row.date}
+                        onChange={(e) => updateRow(row.rowId, { date: e.target.value })}
+                        className="px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                      />
+                      <input
+                        type="text"
+                        value={row.note}
+                        onChange={(e) => updateRow(row.rowId, { note: e.target.value })}
+                        placeholder="Verwendungszweck"
+                        className="sm:col-span-2 px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                      />
+                      <div className="relative">
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={row.amount}
+                          onChange={(e) =>
+                            updateRow(row.rowId, {
+                              amount: parseFloat(e.target.value) || 0,
+                            })
+                          }
+                          className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-bold"
+                        />
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-slate-400">
+                          {formatCurrency(row.amount)}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <select
+                        value={row.childSelection}
+                        onChange={(e) =>
+                          updateRow(row.rowId, { childSelection: e.target.value })
+                        }
+                        className="px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-medium"
+                      >
+                        {childrenList.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                        {childrenList.length >= 2 && (
+                          <option value="BOTH">Beide (50/50 Split)</option>
+                        )}
+                      </select>
+
+                      <select
+                        value={row.categoryId}
+                        onChange={(e) =>
+                          updateRow(row.rowId, { categoryId: e.target.value })
+                        }
+                        className="px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-medium"
+                      >
+                        {categories.map((cat) => (
+                          <option key={cat.id} value={cat.id}>
+                            {cat.name}
+                          </option>
+                        ))}
+                      </select>
+
+                      <select
+                        value={row.source}
+                        onChange={(e) =>
+                          updateRow(row.rowId, {
+                            source: e.target.value as TransactionSource,
+                          })
+                        }
+                        className="px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-medium"
+                      >
+                        {(['eltern', 'oma_familie', 'sachwert'] as TransactionSource[]).map(
+                          (src) => (
+                            <option key={src} value={src}>
+                              {SOURCE_LABELS[src]}
+                            </option>
+                          )
+                        )}
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

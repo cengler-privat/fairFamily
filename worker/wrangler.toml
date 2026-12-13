@@ -1,0 +1,17 @@
+name = "fairfamily-ai-worker"
+main = "index.ts"
+compatibility_date = "2026-12-13"
+
+[observability]
+enabled = true
+
+[observability.traces]
+enabled = true
+
+[vars]
+ALLOWED_ORIGIN = "https://fairfamily.englers.win"
+
+# Setze folgende Secrets via `npx wrangler secret put <NAME>`:
+# - GEMINI_API_KEY
+# - SUPABASE_URL
+# - SUPABASE_ANON_KEY

@@ -1,0 +1,74 @@
+export type CategoryBucket = 'alltag' | 'meilenstein' | 'urlaub';
+export type UnitType = 'eur' | 'km' | 'days' | 'fixed';
+export type TransactionSource = 'eltern' | 'oma_familie' | 'sachwert';
+
+export interface Child {
+  id: string;
+  name: string;
+  birth_date: string | null;
+  color_hex: string;
+  created_at: string;
+}
+
+export interface Category {
+  id: string;
+  name: string;
+  icon: string;
+  bucket: CategoryBucket;
+  unit_type: UnitType;
+  unit_rate: number;
+  default_amount: number | null;
+}
+
+export interface Transaction {
+  id: string;
+  child_id: string;
+  category_id: string | null;
+  date: string;
+  source: TransactionSource;
+  quantity: number;
+  unit_price: number;
+  total_amount: number;
+  note: string | null;
+  receipt_path: string | null;
+  is_recurring_instance: boolean;
+  ai_extracted: boolean;
+  created_at: string;
+}
+
+export interface RecurringRule {
+  id: string;
+  child_id: string;
+  category_id: string | null;
+  title: string;
+  amount: number;
+  source: TransactionSource;
+  day_of_month: number;
+  active: boolean;
+  last_executed_month: string | null;
+}
+
+export interface ReceiptAnalysisResult {
+  date: string;
+  amount: number;
+  note: string;
+  suggested_child_id: string;
+  suggested_category_id: string;
+  confidence: number;
+  _model?: string;
+}
+
+export interface StatementAnalysisItem {
+  date: string;
+  amount: number;
+  note: string;
+  suggested_child_id: string;
+  suggested_category_id: string;
+  split_both: boolean;
+  source: TransactionSource;
+}
+
+export interface StatementAnalysisResult {
+  items: StatementAnalysisItem[];
+  _model?: string;
+}
