@@ -36,7 +36,7 @@ type BucketFilter = 'all' | CategoryBucket;
 type TimeframeFilter = 'all' | 'this_month' | 'last_3_months' | 'this_year';
 
 export function DashboardPage() {
-  const { childrenList, categories, transactions, loading, refreshData, showToast } =
+  const { childrenList, categories, transactions, loading, refreshData, showToast, confirmAction } =
     useData();
 
   const [bucketFilter, setBucketFilter] = useState<BucketFilter>('all');
@@ -193,7 +193,13 @@ export function DashboardPage() {
   }, [filteredTransactions, childrenList]);
 
   const handleDeleteTransaction = async (id: string) => {
-    if (!confirm('Buchung wirklich löschen?')) return;
+    const ok = await confirmAction({
+      title: 'Buchung löschen',
+      message: 'Möchtest du diese Buchung wirklich unwiderruflich löschen?',
+      confirmLabel: 'Löschen',
+      variant: 'danger',
+    });
+    if (!ok) return;
     const { error } = await supabase.from('transactions').delete().eq('id', id);
     if (error) {
       showToast(`Löschen fehlgeschlagen: ${error.message}`, 'error');

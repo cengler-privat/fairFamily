@@ -9,6 +9,7 @@ import React, {
 import { supabase } from '../lib/supabase';
 import { executeDueRecurringRules } from '../lib/recurring';
 import { useAuth } from './AuthContext';
+import { ConfirmModal, type ConfirmOptions } from '../components/ConfirmModal';
 import type {
   Category,
   Child,
@@ -32,6 +33,7 @@ interface DataContextValue {
   toasts: ToastMessage[];
   showToast: (text: string, type?: ToastMessage['type']) => void;
   dismissToast: (id: number) => void;
+  confirmAction: (options: ConfirmOptions) => Promise<boolean>;
 }
 
 const DataContext = createContext<DataContextValue | undefined>(undefined);
@@ -45,6 +47,26 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const recurringCheckedRef = useRef(false);
+  const [confirmState, setConfirmState] = useState<{
+    options: ConfirmOptions;
+    resolve: (ok: boolean) => void;
+  } | null>(null);
+
+  const confirmAction = useCallback((options: ConfirmOptions) => {
+    return new Promise<boolean>((resolve) => {
+      setConfirmState({ options, resolve });
+    });
+  }, []);
+
+  const handleConfirmClose = useCallback(
+    (result: boolean) => {
+      if (confirmState) {
+        confirmState.resolve(result);
+        setConfirmState(null);
+      }
+    },
+    [confirmState]
+  );
 
   const dismissToast = useCallback((id: number) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -153,9 +175,20 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         toasts,
         showToast,
         dismissToast,
+        confirmAction,
       }}
     >
       {children}
+      <ConfirmModal
+        open={Boolean(confirmState)}
+        title={confirmState?.options.title ?? ''}
+        message={confirmState?.options.message ?? ''}
+        confirmLabel={confirmState?.options.confirmLabel}
+        cancelLabel={confirmState?.options.cancelLabel}
+        variant={confirmState?.options.variant}
+        onConfirm={() => handleConfirmClose(true)}
+        onCancel={() => handleConfirmClose(false)}
+      />
     </DataContext.Provider>
   );
 }

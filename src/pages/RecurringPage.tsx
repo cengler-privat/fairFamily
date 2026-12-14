@@ -6,7 +6,7 @@ import { SOURCE_LABELS, formatCurrency, getErrorMessage } from '../lib/icons';
 import type { RecurringRule, TransactionSource } from '../types/database';
 
 export function RecurringPage() {
-  const { childrenList, categories, recurringRules, transactions, refreshData, showToast } =
+  const { childrenList, categories, recurringRules, transactions, refreshData, showToast, confirmAction } =
     useData();
 
   const [title, setTitle] = useState('');
@@ -86,7 +86,13 @@ export function RecurringPage() {
   };
 
   const deleteRule = async (id: string) => {
-    if (!confirm('Dauerauftrag wirklich löschen?')) return;
+    const ok = await confirmAction({
+      title: 'Dauerauftrag löschen',
+      message: 'Möchtest du diesen Dauerauftrag wirklich löschen? Bestehende Buchungen bleiben erhalten.',
+      confirmLabel: 'Löschen',
+      variant: 'danger',
+    });
+    if (!ok) return;
     const { error } = await supabase.from('recurring_rules').delete().eq('id', id);
     if (error) {
       showToast(error.message, 'error');

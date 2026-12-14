@@ -16,7 +16,7 @@ import type { CategoryBucket, UnitType } from '../types/database';
 const PRESET_COLORS = ['#3B82F6', '#EC4899', '#10B981', '#F59E0B', '#8B5CF6'];
 
 export function SettingsPage() {
-  const { childrenList, categories, transactions, refreshData, showToast } =
+  const { childrenList, categories, transactions, refreshData, showToast, confirmAction } =
     useData();
 
   // Neues Kind
@@ -72,7 +72,13 @@ export function SettingsPage() {
   };
 
   const handleDeleteChild = async (id: string, name: string) => {
-    if (!confirm(`"${name}" und alle zugehörigen Buchungen wirklich löschen?`)) return;
+    const ok = await confirmAction({
+      title: 'Kind löschen',
+      message: `Möchtest du "${name}" und alle zugehörigen Buchungen wirklich unwiderruflich löschen?`,
+      confirmLabel: 'Endgültig löschen',
+      variant: 'danger',
+    });
+    if (!ok) return;
     const { error } = await supabase.from('children').delete().eq('id', id);
     if (error) {
       showToast(error.message, 'error');
