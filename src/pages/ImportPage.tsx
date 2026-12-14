@@ -220,7 +220,7 @@ export function ImportPage() {
 
         return {
           rowId: `${Date.now()}-${idx}`,
-          selected: !isDuplicate && direction !== 'zahlung',
+          selected: !isDuplicate && direction !== 'gutschrift',
           isDuplicate,
           date: item.date || new Date().toISOString().slice(0, 10),
           note: item.note || '',
@@ -463,7 +463,7 @@ export function ImportPage() {
               <div
                 key={row.rowId}
                 className={`p-4 rounded-2xl border transition-all ${
-                  row.direction === 'zahlung'
+                  row.direction === 'gutschrift'
                     ? 'border-rose-300 dark:border-rose-800/80 bg-rose-50/70 dark:bg-rose-950/30'
                     : row.selected
                       ? 'border-blue-200 dark:border-blue-800/70 bg-blue-50/30 dark:bg-blue-950/20'
@@ -483,14 +483,14 @@ export function ImportPage() {
                   <div className="flex-1 space-y-3">
                     {(row.isDuplicate || row.direction) && (
                       <div className="flex flex-wrap items-center gap-1.5">
-                        {row.direction === 'zahlung' && (
+                        {row.direction === 'gutschrift' && (
                           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-100 dark:bg-rose-900/60 text-rose-700 dark:text-rose-200 text-xs font-bold">
-                            Zahlung (abgewählt)
+                            Gutschrift (abgewählt)
                           </span>
                         )}
-                        {row.direction === 'gutschrift' && (
+                        {row.direction === 'zahlung' && (
                           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-200 text-xs font-semibold">
-                            Gutschrift
+                            Zahlung
                           </span>
                         )}
                         {row.isDuplicate && (
