@@ -295,6 +295,12 @@ function buildStatementSchema() {
               enum: ['eltern', 'oma_familie', 'sachwert'],
               description: 'Quelle der Zahlung',
             },
+            direction: {
+              type: 'STRING',
+              enum: ['zahlung', 'gutschrift'],
+              description:
+                "Ob es sich um eine Zahlung/Belastung/Abbuchung ('zahlung') oder eine Gutschrift/Eingang ('gutschrift') handelt",
+            },
           },
           required: [
             'date',
@@ -304,6 +310,7 @@ function buildStatementSchema() {
             'suggested_category_id',
             'split_both',
             'source',
+            'direction',
           ],
         },
       },
@@ -348,7 +355,7 @@ ${categoriesList}
 Aufgabe:
 Identifiziere ALLE Buchungen, die finanzielle Unterstützung für die Kinder darstellen (z. B. Taschengeld, Überweisungen mit Kindernamen, Studiengebühren, Bahn/Ticket, Friseur, Freizeit/Urlaub für Kinder, Zuschüsse von Oma/Großeltern).
 IGNORIERE reguläre allgemeine Haushaltsausgaben (z. B. Supermarkt-Wocheneinkauf, Miete, Strom, Gehalt, Versicherungen ohne Kinderbezug).
-Gib für jeden relevanten Eintrag Datum (YYYY-MM-DD), positiven Betrag in EUR, eine saubere Notiz, suggested_child_id, suggested_category_id, split_both (true falls offensichtlich für beide Kinder) und source ('eltern', 'oma_familie', 'sachwert') zurück.`;
+Gib für jeden relevanten Eintrag Datum (YYYY-MM-DD), positiven Betrag in EUR, eine saubere Notiz, suggested_child_id, suggested_category_id, split_both (true falls offensichtlich für beide Kinder), source ('eltern', 'oma_familie', 'sachwert') und direction ('zahlung' bei Abbuchung/Belastung/Soll/Minusbetrag, 'gutschrift' bei Eingang/Haben/Plusbetrag) zurück.`;
 }
 
 async function callGeminiWithModel(

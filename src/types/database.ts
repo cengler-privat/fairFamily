@@ -84,6 +84,7 @@ export interface StatementAnalysisItem {
   suggested_category_id: string;
   split_both: boolean;
   source: TransactionSource;
+  direction?: 'zahlung' | 'gutschrift';
 }
 
 export interface StatementAnalysisResult {

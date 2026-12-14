@@ -27,6 +27,7 @@ interface ReviewRow {
   source: TransactionSource;
   isInKind: boolean;
   isGift: boolean;
+  direction?: 'zahlung' | 'gutschrift';
 }
 
 export function ImportPage() {
@@ -209,6 +210,7 @@ export function ImportPage() {
 
       const mapped: ReviewRow[] = (res.items ?? []).map((item, idx) => {
         const isDuplicate = checkDuplicate(item.date, Number(item.amount) || 0);
+        const direction = item.direction === 'zahlung' ? 'zahlung' : 'gutschrift';
         const validChild = childrenList.some((c) => c.id === item.suggested_child_id)
           ? item.suggested_child_id
           : defaultChildId;
@@ -218,7 +220,7 @@ export function ImportPage() {
 
         return {
           rowId: `${Date.now()}-${idx}`,
-          selected: !isDuplicate,
+          selected: !isDuplicate && direction !== 'zahlung',
           isDuplicate,
           date: item.date || new Date().toISOString().slice(0, 10),
           note: item.note || '',
@@ -229,6 +231,7 @@ export function ImportPage() {
           source: item.source === 'sachwert' ? 'eltern' : item.source || 'eltern',
           isInKind: item.source === 'sachwert',
           isGift: false,
+          direction,
         };
       });
 
@@ -460,9 +463,11 @@ export function ImportPage() {
               <div
                 key={row.rowId}
                 className={`p-4 rounded-2xl border transition-all ${
-                  row.selected
-                    ? 'border-blue-200 dark:border-blue-800/70 bg-blue-50/30 dark:bg-blue-950/20'
-                    : 'border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 opacity-75'
+                  row.direction === 'zahlung'
+                    ? 'border-rose-300 dark:border-rose-800/80 bg-rose-50/70 dark:bg-rose-950/30'
+                    : row.selected
+                      ? 'border-blue-200 dark:border-blue-800/70 bg-blue-50/30 dark:bg-blue-950/20'
+                      : 'border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 opacity-75'
                 }`}
               >
                 <div className="flex items-start gap-3">
@@ -476,10 +481,24 @@ export function ImportPage() {
                   />
 
                   <div className="flex-1 space-y-3">
-                    {row.isDuplicate && (
-                      <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-200 text-xs font-semibold">
-                        <AlertTriangle className="w-3.5 h-3.5" />
-                        <span>Möglicher Dauerauftrag / Duplikat</span>
+                    {(row.isDuplicate || row.direction) && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {row.direction === 'zahlung' && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-100 dark:bg-rose-900/60 text-rose-700 dark:text-rose-200 text-xs font-bold">
+                            Zahlung (abgewählt)
+                          </span>
+                        )}
+                        {row.direction === 'gutschrift' && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-200 text-xs font-semibold">
+                            Gutschrift
+                          </span>
+                        )}
+                        {row.isDuplicate && (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-200 text-xs font-semibold">
+                            <AlertTriangle className="w-3.5 h-3.5" />
+                            <span>Möglicher Dauerauftrag / Duplikat</span>
+                          </span>
+                        )}
                       </div>
                     )}
 
