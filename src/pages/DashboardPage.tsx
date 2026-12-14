@@ -19,32 +19,42 @@ import {
   Sparkles,
   Repeat,
   Calendar,
+  Gift,
+  Package,
 } from 'lucide-react';
 import { useData } from '../context/DataContext';
 import { supabase } from '../lib/supabase';
 import {
-  BUCKET_LABELS,
   CategoryIcon,
-  SOURCE_LABELS,
   formatCurrency,
   formatDateDE,
 } from '../lib/icons';
 import { ReceiptPreviewModal } from '../components/ReceiptPreviewModal';
-import type { CategoryBucket, TransactionSource } from '../types/database';
+import type { CategoryBucket } from '../types/database';
 
 type BucketFilter = 'all' | CategoryBucket;
-type TimeframeFilter = 'all' | 'this_month' | 'last_3_months' | 'this_year';
+type TimeframeFilter = 'all' | 'this_month' | 'last_3_months' | 'this_year' | `year:${string}`;
 
 export function DashboardPage() {
-  const { childrenList, categories, transactions, loading, refreshData, showToast, confirmAction } =
-    useData();
+  const {
+    childrenList,
+    bucketsList,
+    categories,
+    sourcesList,
+    getSourceLabel,
+    transactions,
+    loading,
+    refreshData,
+    showToast,
+    confirmAction,
+  } = useData();
 
   const [bucketFilter, setBucketFilter] = useState<BucketFilter>('all');
-  const [activeSources, setActiveSources] = useState<TransactionSource[]>([
-    'eltern',
-    'oma_familie',
-    'sachwert',
-  ]);
+  const [excludedSources, setExcludedSources] = useState<string[]>([]);
+  const [excludedChildIds, setExcludedChildIds] = useState<string[]>([]);
+  const [showCash, setShowCash] = useState(true);
+  const [showInKind, setShowInKind] = useState(true);
+  const [onlyGifts, setOnlyGifts] = useState(false);
   const [timeframe, setTimeframe] = useState<TimeframeFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [previewReceiptPath, setPreviewReceiptPath] = useState<string | null>(null);
@@ -59,15 +69,44 @@ export function DashboardPage() {
     [childrenList]
   );
 
-  const toggleSource = (src: TransactionSource) => {
-    setActiveSources((prev) =>
-      prev.includes(src)
-        ? prev.length > 1
-          ? prev.filter((s) => s !== src)
-          : prev
-        : [...prev, src]
-    );
+  const toggleSource = (srcKey: string) => {
+    setExcludedSources((prev) => {
+      if (prev.includes(srcKey)) {
+        return prev.filter((k) => k !== srcKey);
+      }
+      // Mindestens eine Quelle aktiv lassen
+      const remaining = sourcesList.filter((s) => s.key !== srcKey && !prev.includes(s.key));
+      if (remaining.length === 0) return prev;
+      return [...prev, srcKey];
+    });
   };
+
+  const toggleChild = (childId: string) => {
+    setExcludedChildIds((prev) => {
+      if (prev.includes(childId)) {
+        return prev.filter((id) => id !== childId);
+      }
+      // Mindestens ein Kind aktiv lassen
+      const remaining = childrenList.filter((c) => c.id !== childId && !prev.includes(c.id));
+      if (remaining.length === 0) return prev;
+      return [...prev, childId];
+    });
+  };
+
+  const visibleChildren = useMemo(
+    () => childrenList.filter((c) => !excludedChildIds.includes(c.id)),
+    [childrenList, excludedChildIds]
+  );
+
+  const pastYears = useMemo(() => {
+    const currentYear = String(new Date().getFullYear());
+    const years = new Set<string>();
+    for (const tx of transactions) {
+      const y = tx.date.slice(0, 4);
+      if (y && y !== currentYear) years.add(y);
+    }
+    return Array.from(years).sort((a, b) => b.localeCompare(a));
+  }, [transactions]);
 
   const filteredTransactions = useMemo(() => {
     const now = new Date();
@@ -78,7 +117,11 @@ export function DashboardPage() {
       .slice(0, 10);
 
     return transactions.filter((tx) => {
-      if (!activeSources.includes(tx.source)) return false;
+      if (excludedSources.includes(tx.source)) return false;
+      if (excludedChildIds.includes(tx.child_id)) return false;
+      if (!showCash && !tx.is_in_kind) return false;
+      if (!showInKind && tx.is_in_kind) return false;
+      if (onlyGifts && !tx.is_gift) return false;
 
       if (bucketFilter !== 'all') {
         const cat = tx.category_id ? categoryMap.get(tx.category_id) : undefined;
@@ -94,21 +137,35 @@ export function DashboardPage() {
       if (timeframe === 'last_3_months' && tx.date < threeMonthsAgo) {
         return false;
       }
-
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        const childName = childMap.get(tx.child_id)?.name.toLowerCase() ?? '';
-        const catName =
-          (tx.category_id ? categoryMap.get(tx.category_id)?.name : '')?.toLowerCase() ?? '';
-        const note = tx.note?.toLowerCase() ?? '';
-        if (!childName.includes(q) && !catName.includes(q) && !note.includes(q)) {
-          return false;
-        }
+      if (timeframe.startsWith('year:') && !tx.date.startsWith(timeframe.slice(5))) {
+        return false;
       }
 
       return true;
     });
-  }, [transactions, activeSources, bucketFilter, timeframe, searchQuery, categoryMap, childMap]);
+  }, [
+    transactions,
+    excludedSources,
+    excludedChildIds,
+    showCash,
+    showInKind,
+    onlyGifts,
+    bucketFilter,
+    timeframe,
+    categoryMap,
+  ]);
+
+  const historyTransactions = useMemo(() => {
+    if (!searchQuery.trim()) return filteredTransactions;
+    const q = searchQuery.toLowerCase();
+    return filteredTransactions.filter((tx) => {
+      const childName = childMap.get(tx.child_id)?.name.toLowerCase() ?? '';
+      const catName =
+        (tx.category_id ? categoryMap.get(tx.category_id)?.name : '')?.toLowerCase() ?? '';
+      const note = tx.note?.toLowerCase() ?? '';
+      return childName.includes(q) || catName.includes(q) || note.includes(q);
+    });
+  }, [filteredTransactions, searchQuery, categoryMap, childMap]);
 
   // Saldo pro Kind
   const totalsByChild = useMemo(() => {
@@ -290,14 +347,10 @@ export function DashboardPage() {
       <section className="space-y-3">
         {/* Bucket Tabs */}
         <div className="flex gap-2 overflow-x-auto pb-1">
-          {(
-            [
-              { id: 'all', label: 'Gesamt' },
-              { id: 'alltag', label: BUCKET_LABELS.alltag },
-              { id: 'meilenstein', label: BUCKET_LABELS.meilenstein },
-              { id: 'urlaub', label: BUCKET_LABELS.urlaub },
-            ] as { id: BucketFilter; label: string }[]
-          ).map((tab) => (
+          {[
+            { id: 'all', label: 'Gesamt' },
+            ...bucketsList.map((b) => ({ id: b.key, label: b.label })),
+          ].map((tab) => (
             <button
               key={tab.id}
               onClick={() => setBucketFilter(tab.id)}
@@ -312,39 +365,119 @@ export function DashboardPage() {
           ))}
         </div>
 
-        {/* Quellen-Toggles & Zeitraum */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap gap-1.5">
-            {(['eltern', 'oma_familie', 'sachwert'] as TransactionSource[]).map((src) => {
-              const active = activeSources.includes(src);
-              return (
-                <button
-                  key={src}
-                  onClick={() => toggleSource(src)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
-                    active
-                      ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-transparent'
-                      : 'bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-800'
-                  }`}
-                >
-                  {SOURCE_LABELS[src]}
-                </button>
-              );
-            })}
+        {/* Kinder-Pills, Quellen-Toggles & Zeitraum */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            {childrenList.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pr-2 border-r border-slate-200 dark:border-slate-800">
+                {childrenList.map((child) => {
+                  const active = !excludedChildIds.includes(child.id);
+                  return (
+                    <button
+                      key={child.id}
+                      type="button"
+                      onClick={() => toggleChild(child.id)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
+                        active
+                          ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white border-slate-300 dark:border-slate-600 shadow-2xs'
+                          : 'bg-slate-100/60 dark:bg-slate-900 text-slate-400 dark:text-slate-500 border-slate-200 dark:border-slate-800 opacity-60'
+                      }`}
+                    >
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: child.color_hex }}
+                      />
+                      <span>{child.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-1.5">
+              {sourcesList.map((src) => {
+                const active = !excludedSources.includes(src.key);
+                return (
+                  <button
+                    key={src.key}
+                    type="button"
+                    onClick={() => toggleSource(src.key)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
+                      active
+                        ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-transparent'
+                        : 'bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-800'
+                    }`}
+                  >
+                    {src.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <Calendar className="w-4 h-4 text-slate-400" />
-            <select
-              value={timeframe}
-              onChange={(e) => setTimeframe(e.target.value as TimeframeFilter)}
-              className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 focus:outline-none"
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (showCash && !showInKind) return;
+                setShowCash((prev) => !prev);
+              }}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
+                showCash
+                  ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-transparent'
+                  : 'bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-800'
+              }`}
             >
-              <option value="all">Gesamter Zeitraum</option>
-              <option value="this_month">Dieser Monat</option>
-              <option value="last_3_months">Letzte 3 Monate</option>
-              <option value="this_year">Dieses Jahr</option>
-            </select>
+              Geld
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (showInKind && !showCash) return;
+                setShowInKind((prev) => !prev);
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
+                showInKind
+                  ? 'bg-amber-500 text-white border-transparent'
+                  : 'bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-800'
+              }`}
+            >
+              <Package className="w-3.5 h-3.5" />
+              <span>Sachwert</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setOnlyGifts((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
+                onlyGifts
+                  ? 'bg-pink-500 text-white border-transparent'
+                  : 'bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-800'
+              }`}
+            >
+              <Gift className="w-3.5 h-3.5" />
+              <span>Geschenk</span>
+            </button>
+
+            <div className="flex items-center gap-1.5">
+              <Calendar className="w-4 h-4 text-slate-400" />
+              <select
+                value={timeframe}
+                onChange={(e) => setTimeframe(e.target.value as TimeframeFilter)}
+                className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 focus:outline-none"
+              >
+                <option value="all">Gesamter Zeitraum</option>
+                <option value="this_month">Dieser Monat</option>
+                <option value="last_3_months">Letzte 3 Monate</option>
+                <option value="this_year">Dieses Jahr ({new Date().getFullYear()})</option>
+                {pastYears.map((y) => (
+                  <option key={y} value={`year:${y}`}>
+                    Jahr {y}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
         </div>
       </section>
@@ -372,7 +505,7 @@ export function DashboardPage() {
                     }}
                   />
                   <Legend />
-                  {childrenList.map((child) => (
+                  {visibleChildren.map((child) => (
                     <Bar
                       key={child.id}
                       dataKey={child.name}
@@ -405,7 +538,7 @@ export function DashboardPage() {
                     }}
                   />
                   <Legend />
-                  {childrenList.map((child) => (
+                  {visibleChildren.map((child) => (
                     <Line
                       key={child.id}
                       type="monotone"
@@ -425,9 +558,14 @@ export function DashboardPage() {
       {/* Buchungshistorie */}
       <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 shadow-xs">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-          <h2 className="text-base font-bold text-slate-900 dark:text-white">
-            Buchungshistorie
-          </h2>
+          <div className="flex items-center gap-2">
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">
+              Buchungshistorie
+            </h2>
+            <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+              {historyTransactions.length}
+            </span>
+          </div>
           <div className="relative sm:w-64">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
@@ -440,13 +578,13 @@ export function DashboardPage() {
           </div>
         </div>
 
-        {filteredTransactions.length === 0 ? (
+        {historyTransactions.length === 0 ? (
           <p className="text-sm text-slate-500 dark:text-slate-400 py-8 text-center">
             Keine Buchungen für den aktuellen Filter gefunden.
           </p>
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-slate-800">
-            {filteredTransactions.map((tx) => {
+            {historyTransactions.map((tx) => {
               const child = childMap.get(tx.child_id);
               const cat = tx.category_id ? categoryMap.get(tx.category_id) : undefined;
               return (
@@ -471,6 +609,22 @@ export function DashboardPage() {
                             {child.name}
                           </span>
                         )}
+                        {tx.is_in_kind && (
+                          <span
+                            className="inline-flex items-center gap-0.5 text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300"
+                            title="Sachwert"
+                          >
+                            <Package className="w-3 h-3" /> Sachwert
+                          </span>
+                        )}
+                        {tx.is_gift && (
+                          <span
+                            className="inline-flex items-center gap-0.5 text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-pink-50 dark:bg-pink-950/60 text-pink-700 dark:text-pink-300"
+                            title="Geschenk"
+                          >
+                            <Gift className="w-3 h-3" /> Geschenk
+                          </span>
+                        )}
                         {tx.ai_extracted && (
                           <span
                             className="inline-flex items-center gap-0.5 text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400"
@@ -489,7 +643,7 @@ export function DashboardPage() {
                         )}
                       </div>
                       <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                        {formatDateDE(tx.date)} · {SOURCE_LABELS[tx.source]}
+                        {formatDateDE(tx.date)} · {getSourceLabel(tx.source)}
                         {tx.note ? ` · ${tx.note}` : ''}
                       </p>
                     </div>

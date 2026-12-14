@@ -83,34 +83,46 @@ function jsonResponse(
 async function verifySupabaseUser(
   authHeader: string | null,
   env: Env
-): Promise<{ valid: boolean; userId?: string }> {
+): Promise<{ valid: boolean; userId?: string; reason?: string }> {
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return { valid: false };
+    return { valid: false, reason: 'missing_bearer_token' };
   }
 
   const token = authHeader.slice(7).trim();
-  if (!token || !env.SUPABASE_URL || !env.SUPABASE_ANON_KEY) {
-    return { valid: false };
+  if (!token) {
+    return { valid: false, reason: 'empty_token' };
   }
 
+  if (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY) {
+    console.error('Missing SUPABASE_URL or SUPABASE_ANON_KEY secret in Worker');
+    return { valid: false, reason: 'worker_secrets_missing' };
+  }
+
+  const supabaseBaseUrl = env.SUPABASE_URL
+    .trim()
+    .replace(/\/rest\/v1\/?$/i, '')
+    .replace(/\/$/, '');
+
   try {
-    const res = await fetch(`${env.SUPABASE_URL.replace(/\/$/, '')}/auth/v1/user`, {
+    const res = await fetch(`${supabaseBaseUrl}/auth/v1/user`, {
       method: 'GET',
       headers: {
         Authorization: `Bearer ${token}`,
-        apikey: env.SUPABASE_ANON_KEY,
+        apikey: env.SUPABASE_ANON_KEY.trim(),
       },
     });
 
     if (!res.ok) {
-      return { valid: false };
+      const errBody = await res.text().catch(() => '');
+      console.warn(`Supabase auth check failed (${res.status}): ${errBody}`);
+      return { valid: false, reason: `supabase_auth_${res.status}` };
     }
 
     const user = (await res.json()) as { id?: string };
     return { valid: Boolean(user?.id), userId: user?.id };
   } catch (err) {
     console.error('Supabase auth verification failed', err);
-    return { valid: false };
+    return { valid: false, reason: 'supabase_fetch_error' };
   }
 }
 
@@ -471,7 +483,7 @@ export default {
     // Auth-Check gegen Supabase
     const auth = await verifySupabaseUser(request.headers.get('Authorization'), env);
     if (!auth.valid) {
-      return jsonResponse({ error: 'Unauthorized' }, 401, corsHeaders);
+      return jsonResponse({ error: `Unauthorized (${auth.reason ?? 'unknown'})` }, 401, corsHeaders);
     }
 
     if (!env.GEMINI_API_KEY) {

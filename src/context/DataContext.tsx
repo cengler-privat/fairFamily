@@ -10,10 +10,13 @@ import { supabase } from '../lib/supabase';
 import { executeDueRecurringRules } from '../lib/recurring';
 import { useAuth } from './AuthContext';
 import { ConfirmModal, type ConfirmOptions } from '../components/ConfirmModal';
+import { DEFAULT_BUCKETS, BUCKET_LABELS, DEFAULT_SOURCES, SOURCE_LABELS } from '../lib/icons';
 import type {
+  BucketItem,
   Category,
   Child,
   RecurringRule,
+  SourceItem,
   Transaction,
 } from '../types/database';
 
@@ -25,7 +28,11 @@ export interface ToastMessage {
 
 interface DataContextValue {
   childrenList: Child[];
+  bucketsList: BucketItem[];
+  getBucketLabel: (key: string) => string;
   categories: Category[];
+  sourcesList: SourceItem[];
+  getSourceLabel: (key: string) => string;
   transactions: Transaction[];
   recurringRules: RecurringRule[];
   loading: boolean;
@@ -41,7 +48,9 @@ const DataContext = createContext<DataContextValue | undefined>(undefined);
 export function DataProvider({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
   const [childrenList, setChildrenList] = useState<Child[]>([]);
+  const [bucketsList, setBucketsList] = useState<BucketItem[]>(DEFAULT_BUCKETS);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [sourcesList, setSourcesList] = useState<SourceItem[]>(DEFAULT_SOURCES);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [recurringRules, setRecurringRules] = useState<RecurringRule[]>([]);
   const [loading, setLoading] = useState(true);
@@ -95,9 +104,11 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
 
     setLoading(true);
     try {
-      const [childrenRes, categoriesRes, txRes, rulesRes] = await Promise.all([
+      const [childrenRes, bucketsRes, categoriesRes, sourcesRes, txRes, rulesRes] = await Promise.all([
         supabase.from('children').select('*').order('created_at', { ascending: true }),
+        supabase.from('buckets').select('*').order('created_at', { ascending: true }),
         supabase.from('categories').select('*').order('name', { ascending: true }),
+        supabase.from('sources').select('*').order('created_at', { ascending: true }),
         supabase
           .from('transactions')
           .select('*')
@@ -107,6 +118,16 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       ]);
 
       if (childrenRes.data) setChildrenList(childrenRes.data as Child[]);
+      if (bucketsRes.data && bucketsRes.data.length > 0) {
+        setBucketsList(bucketsRes.data as BucketItem[]);
+      } else {
+        setBucketsList(DEFAULT_BUCKETS);
+      }
+      if (sourcesRes.data && sourcesRes.data.length > 0) {
+        setSourcesList(sourcesRes.data as SourceItem[]);
+      } else {
+        setSourcesList(DEFAULT_SOURCES);
+      }
       if (categoriesRes.data) {
         setCategories(
           (categoriesRes.data as Category[]).map((c) => ({
@@ -123,6 +144,8 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
             quantity: Number(t.quantity),
             unit_price: Number(t.unit_price),
             total_amount: Number(t.total_amount),
+            is_in_kind: Boolean(t.is_in_kind),
+            is_gift: Boolean(t.is_gift),
           }))
         );
       }
@@ -131,6 +154,9 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           (rulesRes.data as RecurringRule[]).map((r) => ({
             ...r,
             amount: Number(r.amount),
+            interval_months: Number(r.interval_months) || 1,
+            is_in_kind: Boolean(r.is_in_kind),
+            is_gift: Boolean(r.is_gift),
           }))
         );
       }
@@ -163,11 +189,31 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     init();
   }, [user, refreshData, showToast]);
 
+  const getSourceLabel = useCallback(
+    (key: string) => {
+      const found = sourcesList.find((s) => s.key === key);
+      return found?.label ?? SOURCE_LABELS[key] ?? key;
+    },
+    [sourcesList]
+  );
+
+  const getBucketLabel = useCallback(
+    (key: string) => {
+      const found = bucketsList.find((b) => b.key === key);
+      return found?.label ?? BUCKET_LABELS[key] ?? key;
+    },
+    [bucketsList]
+  );
+
   return (
     <DataContext.Provider
       value={{
         childrenList,
+        bucketsList,
+        getBucketLabel,
         categories,
+        sourcesList,
+        getSourceLabel,
         transactions,
         recurringRules,
         loading,

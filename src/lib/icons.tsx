@@ -16,8 +16,10 @@ import {
   Stethoscope,
   Home,
   Tag,
+  PiggyBank,
+  ShieldCheck,
 } from 'lucide-react';
-import type { CategoryBucket, TransactionSource } from '../types/database';
+import type { BucketItem, SourceItem } from '../types/database';
 
 const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   Wallet,
@@ -36,9 +38,32 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   Stethoscope,
   Home,
   Tag,
+  PiggyBank,
+  ShieldCheck,
 };
 
 export const AVAILABLE_ICONS = Object.keys(ICON_MAP);
+
+export const ICON_LABELS: Record<string, string> = {
+  Wallet: 'Geldbeutel',
+  GraduationCap: 'Bildung',
+  Scissors: 'Friseur',
+  Utensils: 'Essen',
+  Train: 'Bahn',
+  Car: 'Auto',
+  CalendarDays: 'Kalender',
+  Plane: 'Urlaub / Flug',
+  HeartHandshake: 'Zuschuss',
+  ShoppingBag: 'Einkauf',
+  Gift: 'Geschenk',
+  BookOpen: 'Bücher',
+  Music: 'Musik',
+  Stethoscope: 'Gesundheit',
+  Home: 'Zuhause',
+  Tag: 'Etikett',
+  PiggyBank: 'Sparschwein',
+  ShieldCheck: 'Vorsorge / Schutz',
+};
 
 export function CategoryIcon({
   name,
@@ -51,17 +76,46 @@ export function CategoryIcon({
   return <Icon className={className} />;
 }
 
-export const SOURCE_LABELS: Record<TransactionSource, string> = {
+export const DEFAULT_SOURCES: SourceItem[] = [
+  { key: 'eltern', label: 'Eltern' },
+  { key: 'oma_familie', label: 'Oma / Familie' },
+];
+
+export const SOURCE_LABELS: Record<string, string> = {
   eltern: 'Eltern',
   oma_familie: 'Oma / Familie',
-  sachwert: 'Sachwert',
 };
 
-export const BUCKET_LABELS: Record<CategoryBucket, string> = {
+export const DEFAULT_BUCKETS: BucketItem[] = [
+  { key: 'alltag', label: 'Alltag & Konsum' },
+  { key: 'meilenstein', label: 'Meilensteine' },
+  { key: 'urlaub', label: 'Urlaub' },
+  { key: 'vorsorge', label: 'Vorsorge & Sparen' },
+  { key: 'foerderung', label: 'Freizeit & Förderung' },
+];
+
+export const BUCKET_LABELS: Record<string, string> = {
   alltag: 'Alltag & Konsum',
   meilenstein: 'Meilensteine',
   urlaub: 'Urlaub',
+  vorsorge: 'Vorsorge & Sparen',
+  foerderung: 'Freizeit & Förderung',
 };
+
+export function formatIntervalLabel(intervalMonths: number): string {
+  switch (intervalMonths) {
+    case 1:
+      return 'Monatlich';
+    case 3:
+      return 'Vierteljährlich';
+    case 6:
+      return 'Halbjährlich';
+    case 12:
+      return 'Jährlich';
+    default:
+      return `Alle ${intervalMonths} Monate`;
+  }
+}
 
 export function formatCurrency(amount: number): string {
   return new Intl.NumberFormat('de-DE', {

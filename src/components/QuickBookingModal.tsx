@@ -7,11 +7,13 @@ import {
   Loader2,
   Check,
   Users,
+  Gift,
+  Package,
 } from 'lucide-react';
 import { useData } from '../context/DataContext';
 import { supabase } from '../lib/supabase';
 import { analyzeReceipt, isAiWorkerConfigured, uploadReceiptFile } from '../lib/ai';
-import { CategoryIcon, SOURCE_LABELS, formatCurrency, getErrorMessage } from '../lib/icons';
+import { CategoryIcon, formatCurrency, getErrorMessage } from '../lib/icons';
 import type { TransactionSource } from '../types/database';
 
 interface QuickBookingModalProps {
@@ -20,13 +22,15 @@ interface QuickBookingModalProps {
 }
 
 export function QuickBookingModal({ open, onClose }: QuickBookingModalProps) {
-  const { childrenList, categories, refreshData, showToast } = useData();
+  const { childrenList, categories, sourcesList, refreshData, showToast } = useData();
 
   const [childSelection, setChildSelection] = useState<string>('');
   const [categoryId, setCategoryId] = useState<string>('');
   const [amountInput, setAmountInput] = useState<string>('');
   const [quantityInput, setQuantityInput] = useState<string>('1');
   const [source, setSource] = useState<TransactionSource>('eltern');
+  const [isInKind, setIsInKind] = useState<boolean>(false);
+  const [isGift, setIsGift] = useState<boolean>(false);
   const [date, setDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
   const [note, setNote] = useState<string>('');
   const [receiptPath, setReceiptPath] = useState<string | null>(null);
@@ -46,7 +50,9 @@ export function QuickBookingModal({ open, onClose }: QuickBookingModalProps) {
       setNote('');
       setReceiptPath(null);
       setAiExtracted(false);
-      setSource('eltern');
+      setSource(sourcesList[0]?.key || 'eltern');
+      setIsInKind(false);
+      setIsGift(false);
 
       const defaultCat = categories[0];
       if (defaultCat) {
@@ -80,8 +86,12 @@ export function QuickBookingModal({ open, onClose }: QuickBookingModalProps) {
 
     if (cat.unit_type === 'km' || cat.unit_type === 'days') {
       setQuantityInput(cat.default_amount ? String(cat.default_amount) : '1');
-    } else if (!amountInput && cat.default_amount) {
-      setAmountInput(String(cat.default_amount));
+      setIsInKind(true);
+    } else {
+      setIsInKind(false);
+      if (!amountInput && cat.default_amount) {
+        setAmountInput(String(cat.default_amount));
+      }
     }
   };
 
@@ -165,6 +175,8 @@ export function QuickBookingModal({ open, onClose }: QuickBookingModalProps) {
           category_id: categoryId,
           date,
           source,
+          is_in_kind: isInKind,
+          is_gift: isGift,
           quantity: halfQty,
           unit_price: unitPrice,
           note: note ? `${note} (50/50 Split)` : '50/50 Split',
@@ -182,6 +194,8 @@ export function QuickBookingModal({ open, onClose }: QuickBookingModalProps) {
           category_id: categoryId,
           date,
           source,
+          is_in_kind: isInKind,
+          is_gift: isGift,
           quantity: isUnitBased ? parsedQty : 1,
           unit_price: isUnitBased ? selectedCategory?.unit_rate ?? 1 : parsedAmount,
           note: note || null,
@@ -426,22 +440,51 @@ export function QuickBookingModal({ open, onClose }: QuickBookingModalProps) {
             <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
               Quelle
             </label>
-            <div className="grid grid-cols-3 gap-2">
-              {(['eltern', 'oma_familie', 'sachwert'] as TransactionSource[]).map((src) => (
+            <div className="flex flex-wrap gap-2">
+              {sourcesList.map((src) => (
                 <button
-                  key={src}
+                  key={src.key}
                   type="button"
-                  onClick={() => setSource(src)}
-                  className={`py-2.5 px-2 rounded-xl text-xs sm:text-sm font-semibold border transition-all ${
-                    source === src
+                  onClick={() => setSource(src.key)}
+                  className={`flex-1 min-w-[90px] py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold border transition-all ${
+                    source === src.key
                       ? 'border-blue-600 bg-blue-600 text-white'
                       : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
                   }`}
                 >
-                  {SOURCE_LABELS[src]}
+                  {src.label}
                 </button>
               ))}
             </div>
+          </div>
+
+          {/* Merkmale: Sachwert & Geschenk */}
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => setIsInKind((prev) => !prev)}
+              className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold border transition-all ${
+                isInKind
+                  ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300'
+                  : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              <Package className="w-4 h-4" />
+              <span>Sachwert</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsGift((prev) => !prev)}
+              className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold border transition-all ${
+                isGift
+                  ? 'border-pink-500 bg-pink-50 dark:bg-pink-950/50 text-pink-700 dark:text-pink-300'
+                  : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              <Gift className="w-4 h-4" />
+              <span>Geschenk</span>
+            </button>
           </div>
 
           {/* Notiz */}

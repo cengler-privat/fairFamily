@@ -1,6 +1,18 @@
-export type CategoryBucket = 'alltag' | 'meilenstein' | 'urlaub';
+export type CategoryBucket = string;
 export type UnitType = 'eur' | 'km' | 'days' | 'fixed';
-export type TransactionSource = 'eltern' | 'oma_familie' | 'sachwert';
+export type TransactionSource = string;
+
+export interface BucketItem {
+  key: string;
+  label: string;
+  created_at?: string;
+}
+
+export interface SourceItem {
+  key: string;
+  label: string;
+  created_at?: string;
+}
 
 export interface Child {
   id: string;
@@ -31,6 +43,8 @@ export interface Transaction {
   total_amount: number;
   note: string | null;
   receipt_path: string | null;
+  is_in_kind: boolean;
+  is_gift: boolean;
   is_recurring_instance: boolean;
   ai_extracted: boolean;
   created_at: string;
@@ -43,6 +57,10 @@ export interface RecurringRule {
   title: string;
   amount: number;
   source: TransactionSource;
+  is_in_kind: boolean;
+  is_gift: boolean;
+  interval_months: number;
+  start_month: string | null;
   day_of_month: number;
   active: boolean;
   last_executed_month: string | null;

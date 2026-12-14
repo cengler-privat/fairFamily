@@ -10,7 +10,7 @@ import {
 import { useData } from '../context/DataContext';
 import { supabase } from '../lib/supabase';
 import { analyzeStatement, isAiWorkerConfigured, uploadReceiptFile } from '../lib/ai';
-import { SOURCE_LABELS, formatCurrency, getErrorMessage } from '../lib/icons';
+import { formatCurrency, getErrorMessage } from '../lib/icons';
 import type { TransactionSource } from '../types/database';
 
 interface ReviewRow {
@@ -23,10 +23,12 @@ interface ReviewRow {
   childSelection: string; // child_id or 'BOTH'
   categoryId: string;
   source: TransactionSource;
+  isInKind: boolean;
+  isGift: boolean;
 }
 
 export function ImportPage() {
-  const { childrenList, categories, transactions, refreshData, showToast } = useData();
+  const { childrenList, categories, sourcesList, transactions, refreshData, showToast } = useData();
   const [dragging, setDragging] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -84,7 +86,9 @@ export function ImportPage() {
           childSelection:
             item.split_both && childrenList.length >= 2 ? 'BOTH' : validChild,
           categoryId: validCat,
-          source: item.source || 'eltern',
+          source: item.source === 'sachwert' ? 'eltern' : item.source || 'eltern',
+          isInKind: item.source === 'sachwert',
+          isGift: false,
         };
       });
 
@@ -140,6 +144,8 @@ export function ImportPage() {
               category_id: row.categoryId || null,
               date: row.date,
               source: row.source,
+              is_in_kind: row.isInKind,
+              is_gift: row.isGift,
               quantity: 1,
               unit_price: halfAmount,
               note: row.note ? `${row.note} (50/50 Split)` : '50/50 Split',
@@ -154,6 +160,8 @@ export function ImportPage() {
             category_id: row.categoryId || null,
             date: row.date,
             source: row.source,
+            is_in_kind: row.isInKind,
+            is_gift: row.isGift,
             quantity: 1,
             unit_price: row.amount,
             note: row.note || null,
@@ -381,14 +389,37 @@ export function ImportPage() {
                         }
                         className="px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-medium"
                       >
-                        {(['eltern', 'oma_familie', 'sachwert'] as TransactionSource[]).map(
-                          (src) => (
-                            <option key={src} value={src}>
-                              {SOURCE_LABELS[src]}
-                            </option>
-                          )
-                        )}
+                        {sourcesList.map((src) => (
+                          <option key={src.key} value={src.key}>
+                            {src.label}
+                          </option>
+                        ))}
                       </select>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => updateRow(row.rowId, { isInKind: !row.isInKind })}
+                        className={`px-3 py-1 rounded-xl text-xs font-semibold border transition-colors ${
+                          row.isInKind
+                            ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300'
+                            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500'
+                        }`}
+                      >
+                        Sachwert
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateRow(row.rowId, { isGift: !row.isGift })}
+                        className={`px-3 py-1 rounded-xl text-xs font-semibold border transition-colors ${
+                          row.isGift
+                            ? 'border-pink-500 bg-pink-50 dark:bg-pink-950/50 text-pink-700 dark:text-pink-300'
+                            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500'
+                        }`}
+                      >
+                        Geschenk
+                      </button>
                     </div>
                   </div>
                 </div>

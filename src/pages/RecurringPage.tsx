@@ -2,11 +2,11 @@ import React, { useState } from 'react';
 import { Repeat, Plus, Trash2, Power, Loader2, History, X } from 'lucide-react';
 import { useData } from '../context/DataContext';
 import { supabase } from '../lib/supabase';
-import { SOURCE_LABELS, formatCurrency, getErrorMessage } from '../lib/icons';
+import { formatCurrency, formatIntervalLabel, getErrorMessage } from '../lib/icons';
 import type { RecurringRule, TransactionSource } from '../types/database';
 
 export function RecurringPage() {
-  const { childrenList, categories, recurringRules, transactions, refreshData, showToast, confirmAction } =
+  const { childrenList, categories, sourcesList, getSourceLabel, recurringRules, transactions, refreshData, showToast, confirmAction } =
     useData();
 
   const [title, setTitle] = useState('');
@@ -14,6 +14,13 @@ export function RecurringPage() {
   const [categoryId, setCategoryId] = useState('');
   const [amount, setAmount] = useState('');
   const [source, setSource] = useState<TransactionSource>('eltern');
+  const [isInKind, setIsInKind] = useState(false);
+  const [isGift, setIsGift] = useState(false);
+  const [intervalPreset, setIntervalPreset] = useState<string>('1');
+  const [customIntervalMonths, setCustomIntervalMonths] = useState<string>('2');
+  const [ruleStartMonth, setRuleStartMonth] = useState<string>(() =>
+    new Date().toISOString().slice(0, 7)
+  );
   const [dayOfMonth, setDayOfMonth] = useState('1');
   const [saving, setSaving] = useState(false);
 
@@ -47,12 +54,21 @@ export function RecurringPage() {
 
     setSaving(true);
     try {
+      const intervalMonths =
+        intervalPreset === 'custom'
+          ? Math.max(1, parseInt(customIntervalMonths, 10) || 1)
+          : Math.max(1, parseInt(intervalPreset, 10) || 1);
+
       const { error } = await supabase.from('recurring_rules').insert({
         child_id: selectedChildId,
         category_id: selectedCategoryId || null,
         title: title.trim(),
         amount: numAmount,
         source,
+        is_in_kind: isInKind,
+        is_gift: isGift,
+        interval_months: intervalMonths,
+        start_month: ruleStartMonth || new Date().toISOString().slice(0, 7),
         day_of_month: Math.min(28, Math.max(1, numDay || 1)),
         active: true,
       });
@@ -102,20 +118,21 @@ export function RecurringPage() {
     await refreshData();
   };
 
-  const computeMonthRange = (from: string, to: string): string[] => {
+  const computeMonthRange = (from: string, to: string, stepMonths = 1): string[] => {
     if (!from || !to || from > to) return [];
     const [sy, sm] = from.split('-').map(Number);
     const [ey, em] = to.split('-').map(Number);
     if (!sy || !sm || !ey || !em) return [];
 
+    const step = Math.max(1, stepMonths);
     const months: string[] = [];
     let y = sy;
     let m = sm;
     while (y < ey || (y === ey && m <= em)) {
       months.push(`${y}-${String(m).padStart(2, '0')}`);
-      m += 1;
-      if (m > 12) {
-        m = 1;
+      m += step;
+      while (m > 12) {
+        m -= 12;
         y += 1;
       }
       if (months.length > 240) break;
@@ -123,7 +140,9 @@ export function RecurringPage() {
     return months;
   };
 
-  const monthsInRange = backfillRule ? computeMonthRange(startMonth, endMonth) : [];
+  const monthsInRange = backfillRule
+    ? computeMonthRange(startMonth, endMonth, backfillRule.interval_months)
+    : [];
   const existingMonthsSet = new Set(
     backfillRule
       ? transactions
@@ -156,6 +175,8 @@ export function RecurringPage() {
         category_id: backfillRule.category_id,
         date: `${m}-${dayStr}`,
         source: backfillRule.source,
+        is_in_kind: Boolean(backfillRule.is_in_kind),
+        is_gift: Boolean(backfillRule.is_gift),
         quantity: 1,
         unit_price: backfillRule.amount,
         note: `${backfillRule.title} (Dauerauftrag)`,
@@ -189,10 +210,10 @@ export function RecurringPage() {
           </div>
           <div>
             <h1 className="text-lg font-extrabold text-slate-900 dark:text-white">
-              Monatliche Daueraufträge
+              Daueraufträge
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Werden beim App-Start automatisch für den aktuellen Monat verbucht.
+              Monatliche, quartalsweise, jährliche oder individuelle Intervalle – werden beim App-Start automatisch verbucht.
             </p>
           </div>
         </div>
@@ -247,12 +268,48 @@ export function RecurringPage() {
             onChange={(e) => setSource(e.target.value as TransactionSource)}
             className="px-4 py-3 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
           >
-            {(['eltern', 'oma_familie', 'sachwert'] as TransactionSource[]).map((src) => (
-              <option key={src} value={src}>
-                {SOURCE_LABELS[src]}
+            {sourcesList.map((src) => (
+              <option key={src.key} value={src.key}>
+                {src.label}
               </option>
             ))}
           </select>
+
+          <select
+            value={intervalPreset}
+            onChange={(e) => setIntervalPreset(e.target.value)}
+            className="px-4 py-3 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+            title="Intervall"
+          >
+            <option value="1">Monatlich</option>
+            <option value="3">Vierteljährlich (alle 3 Mon.)</option>
+            <option value="6">Halbjährlich (alle 6 Mon.)</option>
+            <option value="12">Jährlich (alle 12 Mon.)</option>
+            <option value="custom">Abweichend (Monate)...</option>
+          </select>
+
+          {intervalPreset === 'custom' && (
+            <input
+              type="number"
+              min="1"
+              max="60"
+              value={customIntervalMonths}
+              onChange={(e) => setCustomIntervalMonths(e.target.value)}
+              placeholder="Alle X Monate"
+              title="Alle wieviel Monate ausführen"
+              className="px-4 py-3 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+            />
+          )}
+
+          {intervalPreset !== '1' && (
+            <input
+              type="month"
+              value={ruleStartMonth}
+              onChange={(e) => setRuleStartMonth(e.target.value)}
+              title="Startmonat für den Rhythmus"
+              className="px-4 py-3 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+            />
+          )}
 
           <div className="flex items-center gap-2">
             <input
@@ -272,6 +329,26 @@ export function RecurringPage() {
               {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
               <span>Hinzufügen</span>
             </button>
+          </div>
+          <div className="flex items-center gap-2 sm:col-span-2 lg:col-span-3">
+            <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer">
+              <input
+                type="checkbox"
+                checked={isInKind}
+                onChange={(e) => setIsInKind(e.target.checked)}
+                className="w-4 h-4 rounded accent-amber-500"
+              />
+              <span>Sachwert</span>
+            </label>
+            <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer">
+              <input
+                type="checkbox"
+                checked={isGift}
+                onChange={(e) => setIsGift(e.target.checked)}
+                className="w-4 h-4 rounded accent-pink-500"
+              />
+              <span>Geschenk</span>
+            </label>
           </div>
         </form>
       </section>
@@ -311,10 +388,20 @@ export function RecurringPage() {
                           {child.name}
                         </span>
                       )}
+                      {rule.is_in_kind && (
+                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-300">
+                          Sachwert
+                        </span>
+                      )}
+                      {rule.is_gift && (
+                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-pink-100 dark:bg-pink-900/50 text-pink-800 dark:text-pink-300">
+                          Geschenk
+                        </span>
+                      )}
                     </div>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      Am {rule.day_of_month}. des Monats · {cat?.name ?? 'Kategorie'} ·{' '}
-                      {SOURCE_LABELS[rule.source]}
+                      {formatIntervalLabel(rule.interval_months)} am {rule.day_of_month}. ·{' '}
+                      {cat?.name ?? 'Kategorie'} · {getSourceLabel(rule.source)}
                       {rule.last_executed_month
                         ? ` · Zuletzt: ${rule.last_executed_month}`
                         : ''}
@@ -364,7 +451,7 @@ export function RecurringPage() {
       {/* Modal: Rückwirkend für Zeitraum buchen */}
       {backfillRule && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-xs">
-          <div className="w-full sm:max-w-md bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 pb-safe">
+          <div className="w-full sm:max-w-md bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 pb-[calc(2rem+env(safe-area-inset-bottom,0px))] sm:pb-7">
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2">
                 <History className="w-5 h-5 text-blue-600 dark:text-blue-400" />
@@ -388,7 +475,7 @@ export function RecurringPage() {
                 </p>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   {childrenList.find((c) => c.id === backfillRule.child_id)?.name} ·{' '}
-                  {formatCurrency(backfillRule.amount)} / Monat (am {backfillRule.day_of_month}.)
+                  {formatCurrency(backfillRule.amount)} · {formatIntervalLabel(backfillRule.interval_months)} (am {backfillRule.day_of_month}.)
                 </p>
               </div>
 
@@ -430,7 +517,7 @@ export function RecurringPage() {
               </label>
 
               <div className="p-3.5 rounded-2xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 text-sm font-semibold text-blue-900 dark:text-blue-200">
-                {monthsToBook.length} Monate × {formatCurrency(backfillRule.amount)} ={' '}
+                {monthsToBook.length} Buchung{monthsToBook.length !== 1 ? 'en' : ''} × {formatCurrency(backfillRule.amount)} ={' '}
                 <span className="font-extrabold">
                   {formatCurrency(monthsToBook.length * backfillRule.amount)}
                 </span>
@@ -444,7 +531,27 @@ export function RecurringPage() {
                 {backfilling && <Loader2 className="w-4 h-4 animate-spin" />}
                 <span>{monthsToBook.length} Buchungen jetzt anlegen</span>
               </button>
-            </form>
+              <div className="flex items-center gap-2 sm:col-span-2 lg:col-span-3">
+            <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer">
+              <input
+                type="checkbox"
+                checked={isInKind}
+                onChange={(e) => setIsInKind(e.target.checked)}
+                className="w-4 h-4 rounded accent-amber-500"
+              />
+              <span>Sachwert</span>
+            </label>
+            <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer">
+              <input
+                type="checkbox"
+                checked={isGift}
+                onChange={(e) => setIsGift(e.target.checked)}
+                className="w-4 h-4 rounded accent-pink-500"
+              />
+              <span>Geschenk</span>
+            </label>
+          </div>
+        </form>
           </div>
         </div>
       )}

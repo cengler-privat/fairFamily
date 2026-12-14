@@ -2,22 +2,35 @@ import React, { useState } from 'react';
 import {
   Users,
   Tag,
+  Wallet,
+  Layers,
   Download,
   Plus,
   Trash2,
   Save,
   Loader2,
+  AlertTriangle,
 } from 'lucide-react';
 import { useData } from '../context/DataContext';
 import { supabase } from '../lib/supabase';
-import { AVAILABLE_ICONS, BUCKET_LABELS, CategoryIcon, SOURCE_LABELS, getErrorMessage } from '../lib/icons';
+import { AVAILABLE_ICONS, CategoryIcon, ICON_LABELS, getErrorMessage } from '../lib/icons';
 import type { CategoryBucket, UnitType } from '../types/database';
 
 const PRESET_COLORS = ['#3B82F6', '#EC4899', '#10B981', '#F59E0B', '#8B5CF6'];
 
 export function SettingsPage() {
-  const { childrenList, categories, transactions, refreshData, showToast, confirmAction } =
-    useData();
+  const {
+    childrenList,
+    bucketsList,
+    getBucketLabel,
+    categories,
+    sourcesList,
+    getSourceLabel,
+    transactions,
+    refreshData,
+    showToast,
+    confirmAction,
+  } = useData();
 
   // Neues Kind
   const [newChildName, setNewChildName] = useState('');
@@ -25,9 +38,19 @@ export function SettingsPage() {
   const [newChildColor, setNewChildColor] = useState(PRESET_COLORS[0]);
   const [savingChild, setSavingChild] = useState(false);
 
+  // Neuer Bucket
+  const [newBucketLabel, setNewBucketLabel] = useState('');
+  const [savingBucket, setSavingBucket] = useState(false);
+
+  // Neue Geldquelle
+  const [newSourceLabel, setNewSourceLabel] = useState('');
+  const [savingSource, setSavingSource] = useState(false);
+  const [deletingAllTx, setDeletingAllTx] = useState(false);
+
   // Neue Kategorie
   const [newCatName, setNewCatName] = useState('');
   const [newCatIcon, setNewCatIcon] = useState('Tag');
+  const [iconPickerOpen, setIconPickerOpen] = useState(false);
   const [newCatBucket, setNewCatBucket] = useState<CategoryBucket>('alltag');
   const [newCatUnitType, setNewCatUnitType] = useState<UnitType>('eur');
   const [newCatUnitRate, setNewCatUnitRate] = useState('1.00');
@@ -128,6 +151,168 @@ export function SettingsPage() {
     await refreshData();
   };
 
+  const slugifyKey = (label: string) =>
+    label
+      .toLowerCase()
+      .replace(/ä/g, 'ae')
+      .replace(/ö/g, 'oe')
+      .replace(/ü/g, 'ue')
+      .replace(/ß/g, 'ss')
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '');
+
+  const handleAddBucket = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const label = newBucketLabel.trim();
+    if (!label) return;
+    const key = slugifyKey(label);
+    if (!key) {
+      showToast('Ungültiger Name für Bucket.', 'error');
+      return;
+    }
+
+    setSavingBucket(true);
+    try {
+      const { error } = await supabase.from('buckets').insert({ key, label });
+      if (error) throw error;
+      setNewBucketLabel('');
+      showToast('Bucket hinzugefügt!', 'success');
+      await refreshData();
+    } catch (err) {
+      showToast(getErrorMessage(err, 'Bucket konnte nicht gespeichert werden'), 'error');
+    } finally {
+      setSavingBucket(false);
+    }
+  };
+
+  const handleUpdateBucket = async (key: string, label: string) => {
+    const trimmed = label.trim();
+    if (!trimmed) return;
+    const { error } = await supabase.from('buckets').update({ label: trimmed }).eq('key', key);
+    if (error) {
+      showToast(getErrorMessage(error, 'Aktualisieren fehlgeschlagen'), 'error');
+      return;
+    }
+    showToast('Bucket aktualisiert.', 'success');
+    await refreshData();
+  };
+
+  const handleDeleteBucket = async (key: string, label: string) => {
+    if (bucketsList.length <= 1) {
+      showToast('Mindestens ein Bucket muss erhalten bleiben.', 'error');
+      return;
+    }
+    const ok = await confirmAction({
+      title: 'Bucket löschen',
+      message: `Möchtest du den Bucket "${label}" wirklich löschen?`,
+      confirmLabel: 'Löschen',
+      variant: 'danger',
+    });
+    if (!ok) return;
+
+    const { error } = await supabase.from('buckets').delete().eq('key', key);
+    if (error) {
+      showToast(getErrorMessage(error, 'Löschen fehlgeschlagen'), 'error');
+      return;
+    }
+    showToast('Bucket gelöscht.', 'info');
+    await refreshData();
+  };
+
+  const handleAddSource = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const label = newSourceLabel.trim();
+    if (!label) return;
+    const key = label
+      .toLowerCase()
+      .replace(/ä/g, 'ae')
+      .replace(/ö/g, 'oe')
+      .replace(/ü/g, 'ue')
+      .replace(/ß/g, 'ss')
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '');
+
+    if (!key) {
+      showToast('Ungültiger Name für Geldquelle.', 'error');
+      return;
+    }
+
+    setSavingSource(true);
+    try {
+      const { error } = await supabase.from('sources').insert({ key, label });
+      if (error) throw error;
+      setNewSourceLabel('');
+      showToast('Geldquelle hinzugefügt!', 'success');
+      await refreshData();
+    } catch (err) {
+      showToast(getErrorMessage(err, 'Geldquelle konnte nicht gespeichert werden'), 'error');
+    } finally {
+      setSavingSource(false);
+    }
+  };
+
+  const handleUpdateSource = async (key: string, label: string) => {
+    const trimmed = label.trim();
+    if (!trimmed) return;
+    const { error } = await supabase
+      .from('sources')
+      .update({ label: trimmed })
+      .eq('key', key);
+    if (error) {
+      showToast(getErrorMessage(error, 'Aktualisieren fehlgeschlagen'), 'error');
+      return;
+    }
+    showToast('Geldquelle aktualisiert.', 'success');
+    await refreshData();
+  };
+
+  const handleDeleteSource = async (key: string, label: string) => {
+    if (sourcesList.length <= 1) {
+      showToast('Mindestens eine Geldquelle muss erhalten bleiben.', 'error');
+      return;
+    }
+    const ok = await confirmAction({
+      title: 'Geldquelle löschen',
+      message: `Möchtest du die Geldquelle "${label}" wirklich löschen?`,
+      confirmLabel: 'Löschen',
+      variant: 'danger',
+    });
+    if (!ok) return;
+
+    const { error } = await supabase.from('sources').delete().eq('key', key);
+    if (error) {
+      showToast(getErrorMessage(error, 'Löschen fehlgeschlagen'), 'error');
+      return;
+    }
+    showToast('Geldquelle gelöscht.', 'info');
+    await refreshData();
+  };
+
+  const handleDeleteAllTransactions = async () => {
+    const ok = await confirmAction({
+      title: 'Alle Buchungen löschen',
+      message: `Möchtest du wirklich alle ${transactions.length} Buchungen unwiderruflich löschen? (Ideal zum Zurücksetzen von Testdaten.)`,
+      confirmLabel: 'Alle löschen',
+      variant: 'danger',
+    });
+    if (!ok) return;
+
+    setDeletingAllTx(true);
+    try {
+      const { error } = await supabase
+        .from('transactions')
+        .delete()
+        .neq('id', '00000000-0000-0000-0000-000000000000');
+      if (error) throw error;
+      showToast('Alle Buchungen wurden gelöscht.', 'success');
+      await refreshData();
+    } catch (err) {
+      showToast(getErrorMessage(err, 'Löschen fehlgeschlagen'), 'error');
+    } finally {
+      setDeletingAllTx(false);
+    }
+  };
+
   const handleExportCsv = () => {
     const childMap = new Map(childrenList.map((c) => [c.id, c.name]));
     const catMap = new Map(categories.map((c) => [c.id, c.name]));
@@ -137,6 +322,8 @@ export function SettingsPage() {
       'Kind',
       'Kategorie',
       'Quelle',
+      'Sachwert',
+      'Geschenk',
       'Menge',
       'Einzelpreis',
       'Gesamtbetrag',
@@ -148,7 +335,9 @@ export function SettingsPage() {
         tx.date,
         childMap.get(tx.child_id) ?? '',
         (tx.category_id ? catMap.get(tx.category_id) : '') ?? '',
-        SOURCE_LABELS[tx.source],
+        getSourceLabel(tx.source),
+        tx.is_in_kind ? 'Ja' : 'Nein',
+        tx.is_gift ? 'Ja' : 'Nein',
         tx.quantity.toFixed(2).replace('.', ','),
         tx.unit_price.toFixed(2).replace('.', ','),
         tx.total_amount.toFixed(2).replace('.', ','),
@@ -284,7 +473,7 @@ export function SettingsPage() {
                     {cat.name}
                   </p>
                   <p className="text-xs text-slate-500">
-                    {BUCKET_LABELS[cat.bucket]} · Einheit: {cat.unit_type}
+                    {getBucketLabel(cat.bucket)} · Einheit: {cat.unit_type}
                   </p>
                 </div>
               </div>
@@ -323,25 +512,53 @@ export function SettingsPage() {
             required
             className="px-3 py-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
           />
-          <select
-            value={newCatIcon}
-            onChange={(e) => setNewCatIcon(e.target.value)}
-            className="px-3 py-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
-          >
-            {AVAILABLE_ICONS.map((icon) => (
-              <option key={icon} value={icon}>
-                {icon}
-              </option>
-            ))}
-          </select>
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setIconPickerOpen((prev) => !prev)}
+              className="w-full px-3 py-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm flex items-center justify-between gap-2"
+              title="Symbol wählen"
+            >
+              <span className="flex items-center gap-2 truncate">
+                <CategoryIcon name={newCatIcon} className="w-4 h-4 shrink-0 text-blue-600 dark:text-blue-400" />
+                <span className="truncate">{ICON_LABELS[newCatIcon] ?? newCatIcon}</span>
+              </span>
+              <span className="text-[10px] text-slate-400">▼</span>
+            </button>
+
+            {iconPickerOpen && (
+              <div className="absolute left-0 bottom-full mb-2 z-30 w-64 p-2.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl grid grid-cols-6 gap-1.5">
+                {AVAILABLE_ICONS.map((icon) => (
+                  <button
+                    key={icon}
+                    type="button"
+                    onClick={() => {
+                      setNewCatIcon(icon);
+                      setIconPickerOpen(false);
+                    }}
+                    title={ICON_LABELS[icon] ?? icon}
+                    className={`p-2 rounded-xl flex items-center justify-center transition-colors ${
+                      newCatIcon === icon
+                        ? 'bg-blue-600 text-white'
+                        : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    <CategoryIcon name={icon} className="w-4 h-4" />
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           <select
             value={newCatBucket}
             onChange={(e) => setNewCatBucket(e.target.value as CategoryBucket)}
             className="px-3 py-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
           >
-            <option value="alltag">Alltag & Konsum</option>
-            <option value="meilenstein">Meilensteine</option>
-            <option value="urlaub">Urlaub</option>
+            {bucketsList.map((b) => (
+              <option key={b.key} value={b.key}>
+                {b.label}
+              </option>
+            ))}
           </select>
           <select
             value={newCatUnitType}
@@ -375,6 +592,148 @@ export function SettingsPage() {
         </form>
       </section>
 
+      {/* Buckets verwalten */}
+      <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 shadow-xs space-y-4">
+        <div className="flex items-center gap-2.5">
+          <div className="p-2 rounded-xl bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400">
+            <Layers className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
+              Buckets verwalten
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              z. B. Alltag & Konsum, Meilensteine, Urlaub, Vorsorge & Sparen.
+            </p>
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          {bucketsList.map((b) => (
+            <div
+              key={b.key}
+              className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/60"
+            >
+              <div className="flex items-center gap-3 flex-1 min-w-0">
+                <input
+                  type="text"
+                  defaultValue={b.label}
+                  onBlur={(e) => {
+                    const next = e.target.value.trim();
+                    if (next && next !== b.label) {
+                      handleUpdateBucket(b.key, next);
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-bold flex-1 max-w-xs"
+                />
+                <span className="text-xs text-slate-400 font-mono hidden sm:inline">
+                  {b.key}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => handleDeleteBucket(b.key, b.label)}
+                className="p-2 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                title="Bucket löschen"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </div>
+          ))}
+        </div>
+
+        <form onSubmit={handleAddBucket} className="flex gap-2.5 pt-1">
+          <input
+            type="text"
+            placeholder="Neuer Bucket (z. B. Gesundheit & Brille)"
+            value={newBucketLabel}
+            onChange={(e) => setNewBucketLabel(e.target.value)}
+            required
+            className="flex-1 px-4 py-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+          />
+          <button
+            type="submit"
+            disabled={savingBucket}
+            className="py-2.5 px-4 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm flex items-center gap-1.5"
+          >
+            {savingBucket ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+            <span>Hinzufügen</span>
+          </button>
+        </form>
+      </section>
+
+      {/* Geldquellen verwalten */}
+      <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 shadow-xs space-y-4">
+        <div className="flex items-center gap-2.5">
+          <div className="p-2 rounded-xl bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400">
+            <Wallet className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
+              Geldquellen verwalten
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              z. B. Eltern, Oma / Familie, Sachwert oder eigenes Konto.
+            </p>
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          {sourcesList.map((src) => (
+            <div
+              key={src.key}
+              className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/60"
+            >
+              <div className="flex items-center gap-3 flex-1 min-w-0">
+                <input
+                  type="text"
+                  defaultValue={src.label}
+                  onBlur={(e) => {
+                    const next = e.target.value.trim();
+                    if (next && next !== src.label) {
+                      handleUpdateSource(src.key, next);
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-bold flex-1 max-w-xs"
+                />
+                <span className="text-xs text-slate-400 font-mono hidden sm:inline">
+                  {src.key}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => handleDeleteSource(src.key, src.label)}
+                className="p-2 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                title="Geldquelle löschen"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </div>
+          ))}
+        </div>
+
+        <form onSubmit={handleAddSource} className="flex gap-2.5 pt-1">
+          <input
+            type="text"
+            placeholder="Neue Geldquelle (z. B. Opa, Sparkonto...)"
+            value={newSourceLabel}
+            onChange={(e) => setNewSourceLabel(e.target.value)}
+            required
+            className="flex-1 px-4 py-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+          />
+          <button
+            type="submit"
+            disabled={savingSource}
+            className="py-2.5 px-4 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm flex items-center gap-1.5"
+          >
+            {savingSource ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+            <span>Hinzufügen</span>
+          </button>
+        </form>
+      </section>
+
       {/* CSV Export */}
       <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -393,6 +752,33 @@ export function SettingsPage() {
         >
           <Download className="w-4 h-4" />
           <span>CSV exportieren</span>
+        </button>
+      </section>
+
+      {/* Alle Buchungen löschen (für Tests) */}
+      <section className="rounded-3xl bg-white dark:bg-slate-900 border border-rose-200/80 dark:border-rose-900/60 p-5 sm:p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <div className="p-2 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 shrink-0">
+            <AlertTriangle className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="text-base font-extrabold text-slate-900 dark:text-white">
+              Alle Buchungen löschen (Test-Reset)
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Entfernt alle {transactions.length} Buchungen unwiderruflich. Kinder, Kategorien, Geldquellen und Daueraufträge bleiben erhalten.
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleDeleteAllTransactions}
+          disabled={deletingAllTx || transactions.length === 0}
+          className="px-5 py-3 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50 shrink-0"
+        >
+          {deletingAllTx ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+          <span>Alle Buchungen löschen</span>
         </button>
       </section>
     </div>
