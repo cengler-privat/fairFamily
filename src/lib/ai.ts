@@ -21,13 +21,22 @@ export async function uploadReceiptFile(
   const monthPrefix = new Date().toISOString().slice(0, 7);
   const path = `${folder}/${monthPrefix}/${Date.now()}_${sanitizeFilename(file.name)}`;
 
-  const { error } = await supabase.storage.from('receipts').upload(path, file, {
-    cacheControl: '3600',
-    upsert: false,
-  });
+  try {
+    const { error } = await supabase.storage.from('receipts').upload(path, file, {
+      cacheControl: '3600',
+      upsert: false,
+    });
 
-  if (error) {
-    throw new Error(`Upload fehlgeschlagen: ${error.message}`);
+    if (error) {
+      throw new Error(`Storage-Upload fehlgeschlagen: ${error.message}`);
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error(
+      msg.startsWith('Storage-Upload')
+        ? msg
+        : `Storage-Upload Netzwerkfehler: ${msg}`
+    );
   }
 
   return path;
@@ -59,14 +68,21 @@ async function callAnalyzeWorker<T>(payload: Record<string, unknown>): Promise<T
     throw new Error('Nicht angemeldet.');
   }
 
-  const response = await fetch(`${AI_WORKER_URL}/analyze`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${session.access_token}`,
-    },
-    body: JSON.stringify(payload),
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${AI_WORKER_URL}/analyze`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${session.access_token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+  } catch (err) {
+    throw new Error(
+      `KI-Worker (${AI_WORKER_URL}/analyze) nicht erreichbar: ${err instanceof Error ? err.message : String(err)}`
+    );
+  }
 
   if (!response.ok) {
     const errBody = await response.json().catch(() => ({}));
