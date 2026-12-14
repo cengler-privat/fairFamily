@@ -14,15 +14,32 @@ function sanitizeFilename(name: string): string {
   return name.replace(/[^a-zA-Z0-9._-]/g, '_');
 }
 
+function inferContentType(file: File): string {
+  if (file.type) return file.type;
+  const lower = file.name.toLowerCase();
+  if (lower.endsWith('.csv')) return 'text/csv';
+  if (lower.endsWith('.pdf')) return 'application/pdf';
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  return 'application/octet-stream';
+}
+
 export async function uploadReceiptFile(
   file: File,
   folder: 'receipts' | 'statements' = 'receipts'
 ): Promise<string> {
   const monthPrefix = new Date().toISOString().slice(0, 7);
   const path = `${folder}/${monthPrefix}/${Date.now()}_${sanitizeFilename(file.name)}`;
+  const contentType = inferContentType(file);
 
   try {
-    const { error } = await supabase.storage.from('receipts').upload(path, file, {
+    // Datei auf Mobilgeräten (iOS/Android) zuerst sauber als ArrayBuffer/Blob in den Speicher laden
+    const buffer = await file.arrayBuffer();
+    const blob = new Blob([buffer], { type: contentType });
+
+    const { error } = await supabase.storage.from('receipts').upload(path, blob, {
+      contentType,
       cacheControl: '3600',
       upsert: false,
     });
