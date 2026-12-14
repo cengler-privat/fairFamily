@@ -18,6 +18,20 @@ import {
   Tag,
   PiggyBank,
   ShieldCheck,
+  Bike,
+  Shirt,
+  Smartphone,
+  Gamepad2,
+  Laptop,
+  Award,
+  Heart,
+  PartyPopper,
+  Banknote,
+  Bus,
+  Briefcase,
+  Dumbbell,
+  Ticket,
+  Camera,
 } from 'lucide-react';
 import type { BucketItem, SourceItem } from '../types/database';
 
@@ -40,6 +54,20 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   Tag,
   PiggyBank,
   ShieldCheck,
+  Bike,
+  Shirt,
+  Smartphone,
+  Gamepad2,
+  Laptop,
+  Award,
+  Heart,
+  PartyPopper,
+  Banknote,
+  Bus,
+  Briefcase,
+  Dumbbell,
+  Ticket,
+  Camera,
 };
 
 export const AVAILABLE_ICONS = Object.keys(ICON_MAP);
@@ -63,6 +91,20 @@ export const ICON_LABELS: Record<string, string> = {
   Tag: 'Etikett',
   PiggyBank: 'Sparschwein',
   ShieldCheck: 'Vorsorge / Schutz',
+  Bike: 'Fahrrad',
+  Shirt: 'Kleidung',
+  Smartphone: 'Handy',
+  Gamepad2: 'Gaming / Freizeit',
+  Laptop: 'Laptop / Technik',
+  Award: 'Meilenstein / Erfolg',
+  Heart: 'Familie / Herz',
+  PartyPopper: 'Feier / Geburtstag',
+  Banknote: 'Bargeld',
+  Bus: 'Bus / ÖPNV',
+  Briefcase: 'Ausbildung / Job',
+  Dumbbell: 'Sport / Verein',
+  Ticket: 'Eintritt / Kino',
+  Camera: 'Hobby / Foto',
 };
 
 export function CategoryIcon({

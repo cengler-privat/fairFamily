@@ -6,10 +6,12 @@ import {
   AlertTriangle,
   CheckCircle2,
   FileSpreadsheet,
+  X,
+  Trash2,
 } from 'lucide-react';
 import { useData } from '../context/DataContext';
 import { supabase } from '../lib/supabase';
-import { analyzeStatement, isAiWorkerConfigured, uploadReceiptFile } from '../lib/ai';
+import { analyzeStatement, deleteReceiptFiles, isAiWorkerConfigured, uploadReceiptFile } from '../lib/ai';
 import { formatCurrency, getErrorMessage } from '../lib/icons';
 import type { TransactionSource } from '../types/database';
 
@@ -35,6 +37,8 @@ export function ImportPage() {
   const [statementPath, setStatementPath] = useState<string | null>(null);
   const [fileName, setFileName] = useState<string | null>(null);
   const [rows, setRows] = useState<ReviewRow[]>([]);
+  const [isStructuredCsv, setIsStructuredCsv] = useState(false);
+  const [importModeModalOpen, setImportModeModalOpen] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -49,17 +53,153 @@ export function ImportPage() {
     });
   };
 
-  const processFile = async (file: File) => {
-    if (!isAiWorkerConfigured) {
-      showToast('VITE_AI_WORKER_URL ist nicht konfiguriert.', 'error');
-      return;
+  const parseCsvLine = (line: string, delimiter = ';'): string[] => {
+    const result: string[] = [];
+    let current = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQuotes && line[i + 1] === '"') {
+          current += '"';
+          i += 1;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (ch === delimiter && !inQuotes) {
+        result.push(current.trim());
+        current = '';
+      } else {
+        current += ch;
+      }
+    }
+    result.push(current.trim());
+    return result;
+  };
+
+  const normalizeDate = (raw: string): string => {
+    const trimmed = raw.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+    const deMatch = trimmed.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
+    if (deMatch) {
+      return `${deMatch[3]}-${deMatch[2].padStart(2, '0')}-${deMatch[1].padStart(2, '0')}`;
+    }
+    return new Date().toISOString().slice(0, 10);
+  };
+
+  const parseGermanNumber = (raw: string | undefined): number => {
+    if (!raw) return 0;
+    const cleaned = raw.replace(/\./g, '').replace(',', '.').replace(/[^\d.-]/g, '');
+    return parseFloat(cleaned) || 0;
+  };
+
+  const tryParseFairFamilyCsv = (text: string): ReviewRow[] | null => {
+    const cleanText = text.replace(/^\uFEFF/, '');
+    const lines = cleanText.split(/\r?\n/).filter((l) => l.trim().length > 0);
+    if (lines.length < 2) return null;
+
+    const headerCols = parseCsvLine(lines[0]).map((h) => h.toLowerCase());
+    if (
+      headerCols[0] !== 'datum' ||
+      headerCols[1] !== 'kind' ||
+      headerCols[2] !== 'kategorie'
+    ) {
+      return null;
     }
 
+    const colIdx = (name: string) => headerCols.indexOf(name);
+    const idxDatum = colIdx('datum');
+    const idxKind = colIdx('kind');
+    const idxKategorie = colIdx('kategorie');
+    const idxQuelle = colIdx('quelle');
+    const idxSachwert = colIdx('sachwert');
+    const idxGeschenk = colIdx('geschenk');
+    const idxGesamt = colIdx('gesamtbetrag');
+    const idxEinzel = colIdx('einzelpreis');
+    const idxNotiz = colIdx('notiz');
+
+    const defaultChildId = childrenList[0]?.id ?? '';
+    const defaultCatId = categories[0]?.id ?? '';
+    const defaultSourceKey = sourcesList[0]?.key ?? 'eltern';
+
+    const parsed: ReviewRow[] = [];
+    for (let i = 1; i < lines.length; i++) {
+      const cols = parseCsvLine(lines[i]);
+      const date = normalizeDate(cols[idxDatum] ?? '');
+      const childName = (cols[idxKind] ?? '').toLowerCase();
+      const catName = (cols[idxKategorie] ?? '').toLowerCase();
+      const sourceName = (idxQuelle >= 0 ? cols[idxQuelle] ?? '' : '').toLowerCase();
+
+      const matchedChild = childrenList.find((c) => c.name.toLowerCase() === childName);
+      const matchedCat = categories.find((c) => c.name.toLowerCase() === catName);
+      const matchedSource = sourcesList.find(
+        (s) => s.label.toLowerCase() === sourceName || s.key.toLowerCase() === sourceName
+      );
+
+      const amount =
+        idxGesamt >= 0
+          ? parseGermanNumber(cols[idxGesamt])
+          : idxEinzel >= 0
+            ? parseGermanNumber(cols[idxEinzel])
+            : 0;
+
+      const isInKindRaw = (idxSachwert >= 0 ? cols[idxSachwert] ?? '' : '').toLowerCase();
+      const isGiftRaw = (idxGeschenk >= 0 ? cols[idxGeschenk] ?? '' : '').toLowerCase();
+      const isInKind = isInKindRaw === 'ja' || isInKindRaw === 'true' || isInKindRaw === '1';
+      const isGift = isGiftRaw === 'ja' || isGiftRaw === 'true' || isGiftRaw === '1';
+      const note = idxNotiz >= 0 ? cols[idxNotiz] ?? '' : '';
+      const isDuplicate = checkDuplicate(date, amount);
+
+      parsed.push({
+        rowId: `${Date.now()}-csv-${i}`,
+        selected: !isDuplicate,
+        isDuplicate,
+        date,
+        note,
+        amount,
+        childSelection: matchedChild?.id ?? defaultChildId,
+        categoryId: matchedCat?.id ?? defaultCatId,
+        source: matchedSource?.key ?? defaultSourceKey,
+        isInKind,
+        isGift,
+      });
+    }
+
+    return parsed;
+  };
+
+  const processFile = async (file: File) => {
     setAnalyzing(true);
     setFileName(file.name);
     setRows([]);
+    setIsStructuredCsv(false);
 
     try {
+      const isCsv =
+        file.type === 'text/csv' ||
+        file.type === 'text/plain' ||
+        file.name.toLowerCase().endsWith('.csv');
+
+      if (isCsv) {
+        const csvText = await file.text();
+        const directRows = tryParseFairFamilyCsv(csvText);
+        if (directRows !== null) {
+          setStatementPath(null);
+          setIsStructuredCsv(true);
+          setRows(directRows);
+          showToast(
+            `${directRows.length} Buchungen aus FairFamily-CSV geladen.`,
+            'success'
+          );
+          return;
+        }
+      }
+
+      if (!isAiWorkerConfigured) {
+        showToast('VITE_AI_WORKER_URL ist nicht konfiguriert.', 'error');
+        return;
+      }
+
       const uploadedPath = await uploadReceiptFile(file, 'statements');
       setStatementPath(uploadedPath);
 
@@ -119,7 +259,7 @@ export function ImportPage() {
     setRows((prev) => prev.map((r) => (r.rowId === rowId ? { ...r, ...patch } : r)));
   };
 
-  const handleBookSelected = async () => {
+  const handleBookClick = () => {
     const activeRows = rows.filter((r) => r.selected && r.amount > 0);
     if (activeRows.length === 0) {
       showToast('Keine gültigen Zeilen ausgewählt.', 'info');
@@ -131,8 +271,30 @@ export function ImportPage() {
       return;
     }
 
+    if (transactions.length > 0) {
+      setImportModeModalOpen(true);
+    } else {
+      executeBooking(false);
+    }
+  };
+
+  const executeBooking = async (deleteExistingFirst: boolean) => {
+    const activeRows = rows.filter((r) => r.selected && r.amount > 0);
+    if (activeRows.length === 0) return;
+
+    setImportModeModalOpen(false);
     setSaving(true);
     try {
+      if (deleteExistingFirst) {
+        const oldPaths = transactions.map((t) => t.receipt_path);
+        const { error: delError } = await supabase
+          .from('transactions')
+          .delete()
+          .neq('id', '00000000-0000-0000-0000-000000000000');
+        if (delError) throw delError;
+        await deleteReceiptFiles(oldPaths);
+      }
+
       const inserts: Array<Record<string, unknown>> = [];
 
       for (const row of activeRows) {
@@ -150,7 +312,7 @@ export function ImportPage() {
               unit_price: halfAmount,
               note: row.note ? `${row.note} (50/50 Split)` : '50/50 Split',
               receipt_path: statementPath,
-              ai_extracted: true,
+              ai_extracted: !isStructuredCsv,
               is_recurring_instance: false,
             });
           }
@@ -166,7 +328,7 @@ export function ImportPage() {
             unit_price: row.amount,
             note: row.note || null,
             receipt_path: statementPath,
-            ai_extracted: true,
+            ai_extracted: !isStructuredCsv,
             is_recurring_instance: false,
           });
         }
@@ -175,7 +337,12 @@ export function ImportPage() {
       const { error } = await supabase.from('transactions').insert(inserts);
       if (error) throw error;
 
-      showToast(`${inserts.length} Buchung(en) erfolgreich importiert!`, 'success');
+      showToast(
+        deleteExistingFirst
+          ? `Bestehende Buchungen gelöscht & ${inserts.length} Buchung(en) importiert!`
+          : `${inserts.length} Buchung(en) erfolgreich importiert!`,
+        'success'
+      );
       setRows([]);
       setFileName(null);
       setStatementPath(null);
@@ -275,7 +442,7 @@ export function ImportPage() {
             </div>
 
             <button
-              onClick={handleBookSelected}
+              onClick={handleBookClick}
               disabled={saving || selectedCount === 0}
               className="px-5 py-3 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm shadow-md shadow-blue-600/20 disabled:opacity-50 flex items-center justify-center gap-2"
             >
@@ -425,6 +592,70 @@ export function ImportPage() {
                 </div>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+      {/* Modal: Bestehende Buchungen löschen oder zusätzlich verbuchen */}
+      {importModeModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-xs p-0 sm:p-4"
+          onClick={() => setImportModeModalOpen(false)}
+        >
+          <div
+            className="w-full sm:max-w-md bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 pb-[calc(2rem+env(safe-area-inset-bottom,0px))] sm:pb-7"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 mb-4">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-2xl bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 shrink-0">
+                  <FileSpreadsheet className="w-5 h-5" />
+                </div>
+                <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                  Import-Modus wählen
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setImportModeModalOpen(false)}
+                className="p-2 rounded-full text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed mb-6">
+              Es sind bereits <strong>{transactions.length} Buchungen</strong> vorhanden. Sollen
+              die <strong>{selectedCount}</strong> neuen Einträge zusätzlich verbucht oder alle
+              bestehenden Buchungen vorher gelöscht werden?
+            </p>
+
+            <div className="flex flex-col gap-2.5">
+              <button
+                type="button"
+                onClick={() => executeBooking(false)}
+                className="w-full py-3 px-4 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-blue-600/20"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>Zusätzlich verbuchen</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => executeBooking(true)}
+                className="w-full py-3 px-4 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm flex items-center justify-center gap-2"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>Vorher alle löschen & neu importieren</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setImportModeModalOpen(false)}
+                className="w-full py-3 px-4 rounded-2xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold text-sm"
+              >
+                Abbrechen
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -164,3 +164,17 @@ export async function analyzeStatement(
 
   return callAnalyzeWorker<StatementAnalysisResult>(payload);
 }
+
+export async function deleteReceiptFiles(
+  paths: Array<string | null | undefined>
+): Promise<void> {
+  const uniquePaths = Array.from(
+    new Set(paths.filter((p): p is string => Boolean(p && p.trim())))
+  );
+  if (uniquePaths.length === 0) return;
+
+  const { error } = await supabase.storage.from('receipts').remove(uniquePaths);
+  if (error) {
+    console.warn('Storage-Cleanup Warnung:', error.message);
+  }
+}

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Repeat, Plus, Trash2, Power, Loader2, History, X } from 'lucide-react';
+import { Repeat, Plus, Pencil, Trash2, Power, Loader2, History, X, Save } from 'lucide-react';
 import { useData } from '../context/DataContext';
 import { supabase } from '../lib/supabase';
 import { formatCurrency, formatIntervalLabel, getErrorMessage } from '../lib/icons';
@@ -22,6 +22,7 @@ export function RecurringPage() {
     new Date().toISOString().slice(0, 7)
   );
   const [dayOfMonth, setDayOfMonth] = useState('1');
+  const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   // Rückwirkend buchen Modal-State
@@ -42,6 +43,42 @@ export function RecurringPage() {
   const selectedChildId = childId || childrenList[0]?.id || '';
   const selectedCategoryId = categoryId || categories[0]?.id || '';
 
+  const resetForm = () => {
+    setEditingRuleId(null);
+    setTitle('');
+    setAmount('');
+    setChildId('');
+    setCategoryId('');
+    setSource(sourcesList[0]?.key || 'eltern');
+    setIsInKind(false);
+    setIsGift(false);
+    setIntervalPreset('1');
+    setCustomIntervalMonths('2');
+    setRuleStartMonth(new Date().toISOString().slice(0, 7));
+    setDayOfMonth('1');
+  };
+
+  const startEditRule = (rule: RecurringRule) => {
+    setEditingRuleId(rule.id);
+    setTitle(rule.title);
+    setChildId(rule.child_id);
+    setCategoryId(rule.category_id ?? '');
+    setAmount(String(rule.amount));
+    setSource(rule.source);
+    setIsInKind(rule.is_in_kind);
+    setIsGift(rule.is_gift);
+    const presetStr = String(rule.interval_months);
+    if (['1', '3', '6', '12'].includes(presetStr)) {
+      setIntervalPreset(presetStr);
+    } else {
+      setIntervalPreset('custom');
+      setCustomIntervalMonths(presetStr);
+    }
+    setRuleStartMonth(rule.start_month || new Date().toISOString().slice(0, 7));
+    setDayOfMonth(String(rule.day_of_month));
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const handleAddRule = async (e: React.FormEvent) => {
     e.preventDefault();
     const numAmount = parseFloat(amount.replace(',', '.'));
@@ -59,7 +96,7 @@ export function RecurringPage() {
           ? Math.max(1, parseInt(customIntervalMonths, 10) || 1)
           : Math.max(1, parseInt(intervalPreset, 10) || 1);
 
-      const { error } = await supabase.from('recurring_rules').insert({
+      const payload = {
         child_id: selectedChildId,
         category_id: selectedCategoryId || null,
         title: title.trim(),
@@ -70,13 +107,25 @@ export function RecurringPage() {
         interval_months: intervalMonths,
         start_month: ruleStartMonth || new Date().toISOString().slice(0, 7),
         day_of_month: Math.min(28, Math.max(1, numDay || 1)),
-        active: true,
-      });
+      };
 
-      if (error) throw error;
-      setTitle('');
-      setAmount('');
-      showToast('Dauerauftrag angelegt!', 'success');
+      if (editingRuleId) {
+        const { error } = await supabase
+          .from('recurring_rules')
+          .update(payload)
+          .eq('id', editingRuleId);
+        if (error) throw error;
+        showToast('Dauerauftrag aktualisiert!', 'success');
+      } else {
+        const { error } = await supabase.from('recurring_rules').insert({
+          ...payload,
+          active: true,
+        });
+        if (error) throw error;
+        showToast('Dauerauftrag angelegt!', 'success');
+      }
+
+      resetForm();
       await refreshData();
     } catch (err) {
       showToast(
@@ -210,7 +259,7 @@ export function RecurringPage() {
           </div>
           <div>
             <h1 className="text-lg font-extrabold text-slate-900 dark:text-white">
-              Daueraufträge
+              {editingRuleId ? 'Dauerauftrag bearbeiten' : 'Daueraufträge'}
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               Monatliche, quartalsweise, jährliche oder individuelle Intervalle – werden beim App-Start automatisch verbucht.
@@ -326,9 +375,25 @@ export function RecurringPage() {
               disabled={saving || childrenList.length === 0}
               className="flex-1 py-3 px-4 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50"
             >
-              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-              <span>Hinzufügen</span>
+              {saving ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : editingRuleId ? (
+                <Save className="w-4 h-4" />
+              ) : (
+                <Plus className="w-4 h-4" />
+              )}
+              <span>{editingRuleId ? 'Speichern' : 'Hinzufügen'}</span>
             </button>
+            {editingRuleId && (
+              <button
+                type="button"
+                onClick={resetForm}
+                className="p-3 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                title="Bearbeitung abbrechen"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
           <div className="flex items-center gap-2 sm:col-span-2 lg:col-span-3">
             <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer">
@@ -412,6 +477,14 @@ export function RecurringPage() {
                     <span className="font-bold text-sm sm:text-base text-slate-900 dark:text-white mr-1">
                       {formatCurrency(rule.amount)}
                     </span>
+
+                    <button
+                      onClick={() => startEditRule(rule)}
+                      className="p-2 rounded-xl text-slate-400 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/40 transition-colors"
+                      title="Bearbeiten"
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </button>
 
                     <button
                       onClick={() => setBackfillRule(rule)}

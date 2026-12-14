@@ -15,22 +15,26 @@ import {
   Scale,
   Search,
   Receipt,
+  Pencil,
   Trash2,
   Sparkles,
   Repeat,
   Calendar,
   Gift,
   Package,
+  X,
 } from 'lucide-react';
 import { useData } from '../context/DataContext';
 import { supabase } from '../lib/supabase';
+import { deleteReceiptFiles } from '../lib/ai';
 import {
   CategoryIcon,
   formatCurrency,
   formatDateDE,
 } from '../lib/icons';
 import { ReceiptPreviewModal } from '../components/ReceiptPreviewModal';
-import type { CategoryBucket } from '../types/database';
+import { QuickBookingModal, type QuickBookingPrefill } from '../components/QuickBookingModal';
+import type { CategoryBucket, Transaction } from '../types/database';
 
 type BucketFilter = 'all' | CategoryBucket;
 type TimeframeFilter = 'all' | 'this_month' | 'last_3_months' | 'this_year' | `year:${string}`;
@@ -58,6 +62,8 @@ export function DashboardPage() {
   const [timeframe, setTimeframe] = useState<TimeframeFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [previewReceiptPath, setPreviewReceiptPath] = useState<string | null>(null);
+  const [editingTx, setEditingTx] = useState<Transaction | null>(null);
+  const [balancePrefill, setBalancePrefill] = useState<QuickBookingPrefill | null>(null);
 
   const categoryMap = useMemo(
     () => new Map(categories.map((c) => [c.id, c])),
@@ -184,12 +190,19 @@ export function DashboardPage() {
     const t2 = totalsByChild.get(c2.id) ?? 0;
     const diff = Math.abs(t1 - t2);
     if (diff < 0.01) {
-      return { text: 'Perfekt ausgeglichen (0,00 € Differenz)', aheadChild: null, diff: 0 };
+      return {
+        text: 'Perfekt ausgeglichen (0,00 € Differenz)',
+        aheadChild: null,
+        behindChild: null,
+        diff: 0,
+      };
     }
     const ahead = t1 > t2 ? c1 : c2;
+    const behind = t1 > t2 ? c2 : c1;
     return {
       text: `${ahead.name} hat aktuell ${formatCurrency(diff)} mehr erhalten`,
       aheadChild: ahead,
+      behindChild: behind,
       diff,
     };
   }, [childrenList, totalsByChild]);
@@ -257,11 +270,24 @@ export function DashboardPage() {
       variant: 'danger',
     });
     if (!ok) return;
+
+    const targetTx = transactions.find((t) => t.id === id);
     const { error } = await supabase.from('transactions').delete().eq('id', id);
     if (error) {
       showToast(`Löschen fehlgeschlagen: ${error.message}`, 'error');
       return;
     }
+
+    // Beleg aus Storage nur löschen, wenn keine andere Buchung darauf verweist
+    if (targetTx?.receipt_path) {
+      const stillReferenced = transactions.some(
+        (t) => t.id !== id && t.receipt_path === targetTx.receipt_path
+      );
+      if (!stillReferenced) {
+        await deleteReceiptFiles([targetTx.receipt_path]);
+      }
+    }
+
     showToast('Buchung gelöscht.', 'info');
     await refreshData();
   };
@@ -330,13 +356,28 @@ export function DashboardPage() {
 
             {balanceSummary && (
               <div
-                className={`px-4 py-3 rounded-2xl text-sm font-semibold flex items-center justify-between ${
+                className={`px-4 py-3 rounded-2xl text-sm font-semibold flex flex-wrap items-center justify-between gap-2 ${
                   balanceSummary.diff < 0.01
                     ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
                     : 'bg-blue-50 dark:bg-blue-950/40 text-blue-800 dark:text-blue-200 border border-blue-200 dark:border-blue-800'
                 }`}
               >
                 <span>{balanceSummary.text}</span>
+                {balanceSummary.behindChild && balanceSummary.diff >= 0.01 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setBalancePrefill({
+                        childId: balanceSummary.behindChild!.id,
+                        amount: balanceSummary.diff.toFixed(2),
+                        note: 'Ausgleichszahlung',
+                      })
+                    }
+                    className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition-colors shadow-2xs"
+                  >
+                    Differenz ausgleichen
+                  </button>
+                )}
               </div>
             )}
           </>
@@ -573,8 +614,18 @@ export function DashboardPage() {
               placeholder="Suchen (Notiz, Kind, Kategorie)..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="w-full pl-9 pr-9 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
+            {searchQuery.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-full text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-700 transition-colors"
+                aria-label="Suche löschen"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
         </div>
 
@@ -666,6 +717,15 @@ export function DashboardPage() {
                     )}
 
                     <button
+                      onClick={() => setEditingTx(tx)}
+                      className="p-2 rounded-xl text-slate-400 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/40 transition-colors"
+                      title="Bearbeiten"
+                      aria-label="Buchung bearbeiten"
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </button>
+
+                    <button
                       onClick={() => handleDeleteTransaction(tx.id)}
                       className="p-2 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
                       title="Löschen"
@@ -684,6 +744,16 @@ export function DashboardPage() {
       <ReceiptPreviewModal
         path={previewReceiptPath}
         onClose={() => setPreviewReceiptPath(null)}
+      />
+
+      <QuickBookingModal
+        open={Boolean(editingTx) || Boolean(balancePrefill)}
+        onClose={() => {
+          setEditingTx(null);
+          setBalancePrefill(null);
+        }}
+        editingTransaction={editingTx}
+        prefill={balancePrefill}
       />
     </div>
   );

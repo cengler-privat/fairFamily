@@ -14,14 +14,27 @@ import { useData } from '../context/DataContext';
 import { supabase } from '../lib/supabase';
 import { analyzeReceipt, isAiWorkerConfigured, uploadReceiptFile } from '../lib/ai';
 import { CategoryIcon, formatCurrency, getErrorMessage } from '../lib/icons';
-import type { TransactionSource } from '../types/database';
+import type { Transaction, TransactionSource } from '../types/database';
+
+export interface QuickBookingPrefill {
+  childId?: string;
+  amount?: string;
+  note?: string;
+}
 
 interface QuickBookingModalProps {
   open: boolean;
   onClose: () => void;
+  editingTransaction?: Transaction | null;
+  prefill?: QuickBookingPrefill | null;
 }
 
-export function QuickBookingModal({ open, onClose }: QuickBookingModalProps) {
+export function QuickBookingModal({
+  open,
+  onClose,
+  editingTransaction = null,
+  prefill = null,
+}: QuickBookingModalProps) {
   const { childrenList, categories, sourcesList, refreshData, showToast } = useData();
 
   const [childSelection, setChildSelection] = useState<string>('');
@@ -43,29 +56,56 @@ export function QuickBookingModal({ open, onClose }: QuickBookingModalProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (open) {
-      setChildSelection((prev) => prev || childrenList[0]?.id || '');
-      setCategoryId((prev) => prev || categories[0]?.id || '');
-      setDate(new Date().toISOString().slice(0, 10));
-      setNote('');
-      setReceiptPath(null);
-      setAiExtracted(false);
-      setSource(sourcesList[0]?.key || 'eltern');
-      setIsInKind(false);
-      setIsGift(false);
+    if (!open) return;
 
-      const defaultCat = categories[0];
-      if (defaultCat) {
-        if (defaultCat.unit_type === 'km' || defaultCat.unit_type === 'days') {
-          setQuantityInput(defaultCat.default_amount ? String(defaultCat.default_amount) : '1');
-          setAmountInput('');
-        } else {
-          setAmountInput(defaultCat.default_amount ? String(defaultCat.default_amount) : '');
-          setQuantityInput('1');
-        }
+    if (editingTransaction) {
+      const cat = categories.find((c) => c.id === editingTransaction.category_id);
+      const unitBased = cat?.unit_type === 'km' || cat?.unit_type === 'days';
+
+      setChildSelection(editingTransaction.child_id);
+      setCategoryId(editingTransaction.category_id ?? categories[0]?.id ?? '');
+      setDate(editingTransaction.date);
+      setNote(editingTransaction.note ?? '');
+      setReceiptPath(editingTransaction.receipt_path);
+      setAiExtracted(editingTransaction.ai_extracted);
+      setSource(editingTransaction.source);
+      setIsInKind(editingTransaction.is_in_kind);
+      setIsGift(editingTransaction.is_gift);
+
+      if (unitBased) {
+        setQuantityInput(String(editingTransaction.quantity));
+        setAmountInput('');
+      } else {
+        setAmountInput(String(editingTransaction.total_amount));
+        setQuantityInput('1');
+      }
+      return;
+    }
+
+    setChildSelection(prefill?.childId || childrenList[0]?.id || '');
+    setCategoryId(categories[0]?.id || '');
+    setDate(new Date().toISOString().slice(0, 10));
+    setNote(prefill?.note || '');
+    setReceiptPath(null);
+    setAiExtracted(false);
+    setSource(sourcesList[0]?.key || 'eltern');
+    setIsInKind(false);
+    setIsGift(false);
+
+    const defaultCat = categories[0];
+    if (prefill?.amount) {
+      setAmountInput(prefill.amount);
+      setQuantityInput('1');
+    } else if (defaultCat) {
+      if (defaultCat.unit_type === 'km' || defaultCat.unit_type === 'days') {
+        setQuantityInput(defaultCat.default_amount ? String(defaultCat.default_amount) : '1');
+        setAmountInput('');
+      } else {
+        setAmountInput(defaultCat.default_amount ? String(defaultCat.default_amount) : '');
+        setQuantityInput('1');
       }
     }
-  }, [open, childrenList, categories]);
+  }, [open, editingTransaction, prefill, childrenList, categories, sourcesList]);
 
   if (!open) return null;
 
@@ -161,50 +201,71 @@ export function QuickBookingModal({ open, onClose }: QuickBookingModalProps) {
 
     setSaving(true);
     try {
-      const isSplitBoth = childSelection === 'BOTH' && childrenList.length >= 2;
-
-      if (isSplitBoth) {
-        const targetChildren = childrenList.slice(0, 2);
-        const halfQty = isUnitBased ? Number((parsedQty / 2).toFixed(2)) : 1;
-        const unitPrice = isUnitBased
-          ? selectedCategory?.unit_rate ?? 1
-          : Number((computedTotal / 2).toFixed(2));
-
-        const rows = targetChildren.map((child) => ({
-          child_id: child.id,
-          category_id: categoryId,
-          date,
-          source,
-          is_in_kind: isInKind,
-          is_gift: isGift,
-          quantity: halfQty,
-          unit_price: unitPrice,
-          note: note ? `${note} (50/50 Split)` : '50/50 Split',
-          receipt_path: receiptPath,
-          ai_extracted: aiExtracted,
-          is_recurring_instance: false,
-        }));
-
-        const { error } = await supabase.from('transactions').insert(rows);
+      if (editingTransaction) {
+        const { error } = await supabase
+          .from('transactions')
+          .update({
+            child_id: childSelection,
+            category_id: categoryId,
+            date,
+            source,
+            is_in_kind: isInKind,
+            is_gift: isGift,
+            quantity: isUnitBased ? parsedQty : 1,
+            unit_price: isUnitBased ? selectedCategory?.unit_rate ?? 1 : parsedAmount,
+            note: note || null,
+            receipt_path: receiptPath,
+            ai_extracted: aiExtracted,
+          })
+          .eq('id', editingTransaction.id);
         if (error) throw error;
-        showToast('Buchung 50/50 für beide Kinder gespeichert!', 'success');
+        showToast('Buchung aktualisiert!', 'success');
       } else {
-        const { error } = await supabase.from('transactions').insert({
-          child_id: childSelection,
-          category_id: categoryId,
-          date,
-          source,
-          is_in_kind: isInKind,
-          is_gift: isGift,
-          quantity: isUnitBased ? parsedQty : 1,
-          unit_price: isUnitBased ? selectedCategory?.unit_rate ?? 1 : parsedAmount,
-          note: note || null,
-          receipt_path: receiptPath,
-          ai_extracted: aiExtracted,
-          is_recurring_instance: false,
-        });
-        if (error) throw error;
-        showToast('Buchung gespeichert!', 'success');
+        const isSplitBoth = childSelection === 'BOTH' && childrenList.length >= 2;
+
+        if (isSplitBoth) {
+          const targetChildren = childrenList.slice(0, 2);
+          const halfQty = isUnitBased ? Number((parsedQty / 2).toFixed(2)) : 1;
+          const unitPrice = isUnitBased
+            ? selectedCategory?.unit_rate ?? 1
+            : Number((computedTotal / 2).toFixed(2));
+
+          const rows = targetChildren.map((child) => ({
+            child_id: child.id,
+            category_id: categoryId,
+            date,
+            source,
+            is_in_kind: isInKind,
+            is_gift: isGift,
+            quantity: halfQty,
+            unit_price: unitPrice,
+            note: note ? `${note} (50/50 Split)` : '50/50 Split',
+            receipt_path: receiptPath,
+            ai_extracted: aiExtracted,
+            is_recurring_instance: false,
+          }));
+
+          const { error } = await supabase.from('transactions').insert(rows);
+          if (error) throw error;
+          showToast('Buchung 50/50 für beide Kinder gespeichert!', 'success');
+        } else {
+          const { error } = await supabase.from('transactions').insert({
+            child_id: childSelection,
+            category_id: categoryId,
+            date,
+            source,
+            is_in_kind: isInKind,
+            is_gift: isGift,
+            quantity: isUnitBased ? parsedQty : 1,
+            unit_price: isUnitBased ? selectedCategory?.unit_rate ?? 1 : parsedAmount,
+            note: note || null,
+            receipt_path: receiptPath,
+            ai_extracted: aiExtracted,
+            is_recurring_instance: false,
+          });
+          if (error) throw error;
+          showToast('Buchung gespeichert!', 'success');
+        }
       }
 
       await refreshData();
@@ -224,7 +285,7 @@ export function QuickBookingModal({ open, onClose }: QuickBookingModalProps) {
       <div className="w-full sm:max-w-lg max-h-[92vh] overflow-y-auto bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 pb-safe">
         <div className="sticky top-0 z-10 flex items-center justify-between px-5 py-4 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-100 dark:border-slate-800">
           <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-            Schnellbuchung
+            {editingTransaction ? 'Buchung bearbeiten' : 'Schnellbuchung'}
           </h2>
           <button
             type="button"
@@ -329,7 +390,7 @@ export function QuickBookingModal({ open, onClose }: QuickBookingModalProps) {
                     </button>
                   );
                 })}
-                {childrenList.length >= 2 && (
+                {!editingTransaction && childrenList.length >= 2 && (
                   <button
                     type="button"
                     onClick={() => setChildSelection('BOTH')}
@@ -509,9 +570,11 @@ export function QuickBookingModal({ open, onClose }: QuickBookingModalProps) {
           >
             {saving && <Loader2 className="w-5 h-5 animate-spin" />}
             <span>
-              {childSelection === 'BOTH'
-                ? `50/50 Split verbuchen (${formatCurrency(computedTotal)})`
-                : `Verbuchen (${formatCurrency(computedTotal)})`}
+              {editingTransaction
+                ? `Änderungen speichern (${formatCurrency(computedTotal)})`
+                : childSelection === 'BOTH'
+                  ? `50/50 Split verbuchen (${formatCurrency(computedTotal)})`
+                  : `Verbuchen (${formatCurrency(computedTotal)})`}
             </span>
           </button>
         </form>

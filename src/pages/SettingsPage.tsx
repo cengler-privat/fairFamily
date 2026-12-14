@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Users,
   Tag,
   Wallet,
   Layers,
+  Settings as SettingsIcon,
   Download,
+  Upload,
   Plus,
   Trash2,
   Save,
@@ -13,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useData } from '../context/DataContext';
 import { supabase } from '../lib/supabase';
+import { deleteReceiptFiles } from '../lib/ai';
 import { AVAILABLE_ICONS, CategoryIcon, ICON_LABELS, getErrorMessage } from '../lib/icons';
 import type { CategoryBucket, UnitType } from '../types/database';
 
@@ -22,10 +25,10 @@ export function SettingsPage() {
   const {
     childrenList,
     bucketsList,
-    getBucketLabel,
     categories,
     sourcesList,
     getSourceLabel,
+    recurringRules,
     transactions,
     refreshData,
     showToast,
@@ -46,11 +49,14 @@ export function SettingsPage() {
   const [newSourceLabel, setNewSourceLabel] = useState('');
   const [savingSource, setSavingSource] = useState(false);
   const [deletingAllTx, setDeletingAllTx] = useState(false);
+  const [restoringBackup, setRestoringBackup] = useState(false);
+  const backupInputRef = useRef<HTMLInputElement>(null);
 
   // Neue Kategorie
   const [newCatName, setNewCatName] = useState('');
   const [newCatIcon, setNewCatIcon] = useState('Tag');
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
+  const [editingIconCatId, setEditingIconCatId] = useState<string | null>(null);
   const [newCatBucket, setNewCatBucket] = useState<CategoryBucket>('alltag');
   const [newCatUnitType, setNewCatUnitType] = useState<UnitType>('eur');
   const [newCatUnitRate, setNewCatUnitRate] = useState('1.00');
@@ -291,7 +297,7 @@ export function SettingsPage() {
   const handleDeleteAllTransactions = async () => {
     const ok = await confirmAction({
       title: 'Alle Buchungen löschen',
-      message: `Möchtest du wirklich alle ${transactions.length} Buchungen unwiderruflich löschen? (Ideal zum Zurücksetzen von Testdaten.)`,
+      message: `Möchtest du wirklich alle ${transactions.length} Buchungen (inkl. Belege im Speicher) unwiderruflich löschen?`,
       confirmLabel: 'Alle löschen',
       variant: 'danger',
     });
@@ -299,17 +305,158 @@ export function SettingsPage() {
 
     setDeletingAllTx(true);
     try {
+      const receiptPaths = transactions.map((t) => t.receipt_path);
       const { error } = await supabase
         .from('transactions')
         .delete()
         .neq('id', '00000000-0000-0000-0000-000000000000');
       if (error) throw error;
-      showToast('Alle Buchungen wurden gelöscht.', 'success');
+      await deleteReceiptFiles(receiptPaths);
+      showToast('Alle Buchungen & Belege wurden gelöscht.', 'success');
       await refreshData();
     } catch (err) {
       showToast(getErrorMessage(err, 'Löschen fehlgeschlagen'), 'error');
     } finally {
       setDeletingAllTx(false);
+    }
+  };
+
+  const handleUpdateCategory = async (
+    catId: string,
+    patch: { name?: string; bucket?: string; icon?: string }
+  ) => {
+    const { error } = await supabase.from('categories').update(patch).eq('id', catId);
+    if (error) {
+      showToast(getErrorMessage(error, 'Kategorie konnte nicht aktualisiert werden'), 'error');
+      return;
+    }
+    showToast('Kategorie aktualisiert.', 'success');
+    await refreshData();
+  };
+
+  const handleDeleteCategory = async (catId: string, name: string) => {
+    if (categories.length <= 1) {
+      showToast('Mindestens eine Kategorie muss erhalten bleiben.', 'error');
+      return;
+    }
+    const ok = await confirmAction({
+      title: 'Kategorie löschen',
+      message: `Möchtest du die Kategorie "${name}" wirklich löschen?`,
+      confirmLabel: 'Löschen',
+      variant: 'danger',
+    });
+    if (!ok) return;
+
+    const { error } = await supabase.from('categories').delete().eq('id', catId);
+    if (error) {
+      showToast(
+        getErrorMessage(
+          error,
+          'Kategorie wird noch von Buchungen oder Daueraufträgen verwendet.'
+        ),
+        'error'
+      );
+      return;
+    }
+    showToast('Kategorie gelöscht.', 'info');
+    await refreshData();
+  };
+
+  const handleExportBackupJson = () => {
+    const backup = {
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      children: childrenList,
+      buckets: bucketsList,
+      sources: sourcesList,
+      categories,
+      recurringRules,
+      transactions,
+    };
+
+    const blob = new Blob([JSON.stringify(backup, null, 2)], {
+      type: 'application/json;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `fairfamily-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('Voll-Backup heruntergeladen.', 'success');
+  };
+
+  const handleRestoreBackupJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    try {
+      const raw = await file.text();
+      const parsed = JSON.parse(raw) as {
+        children?: Array<Record<string, unknown>>;
+        buckets?: Array<Record<string, unknown>>;
+        sources?: Array<Record<string, unknown>>;
+        categories?: Array<Record<string, unknown>>;
+        recurringRules?: Array<Record<string, unknown>>;
+        transactions?: Array<Record<string, unknown>>;
+      };
+
+      const ok = await confirmAction({
+        title: 'JSON-Backup wiederherstellen',
+        message: `Möchtest du das Backup "${file.name}" einspielen? Bestehende Einträge mit gleicher ID werden aktualisiert.`,
+        confirmLabel: 'Wiederherstellen',
+        variant: 'primary',
+      });
+      if (!ok) return;
+
+      setRestoringBackup(true);
+
+      if (parsed.buckets?.length) {
+        const { error } = await supabase
+          .from('buckets')
+          .upsert(parsed.buckets, { onConflict: 'key' });
+        if (error) throw error;
+      }
+      if (parsed.sources?.length) {
+        const { error } = await supabase
+          .from('sources')
+          .upsert(parsed.sources, { onConflict: 'key' });
+        if (error) throw error;
+      }
+      if (parsed.children?.length) {
+        const { error } = await supabase
+          .from('children')
+          .upsert(parsed.children, { onConflict: 'id' });
+        if (error) throw error;
+      }
+      if (parsed.categories?.length) {
+        const { error } = await supabase
+          .from('categories')
+          .upsert(parsed.categories, { onConflict: 'id' });
+        if (error) throw error;
+      }
+      if (parsed.recurringRules?.length) {
+        const { error } = await supabase
+          .from('recurring_rules')
+          .upsert(parsed.recurringRules, { onConflict: 'id' });
+        if (error) throw error;
+      }
+      if (parsed.transactions?.length) {
+        // total_amount ist GENERATED ALWAYS und darf nicht mitgesendet werden
+        const cleanTx = parsed.transactions.map(({ total_amount: _ignored, ...rest }) => rest);
+        const { error } = await supabase
+          .from('transactions')
+          .upsert(cleanTx, { onConflict: 'id' });
+        if (error) throw error;
+      }
+
+      showToast('Backup erfolgreich wiederhergestellt!', 'success');
+      await refreshData();
+    } catch (err) {
+      showToast(getErrorMessage(err, 'Backup-Wiederherstellung fehlgeschlagen'), 'error');
+    } finally {
+      setRestoringBackup(false);
     }
   };
 
@@ -356,16 +503,31 @@ export function SettingsPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 rounded-3xl bg-indigo-50/40 dark:bg-indigo-950/15 border border-indigo-200/60 dark:border-indigo-900/40 p-3 sm:p-5">
+      {/* Einstellungen-Header */}
+      <div className="flex items-center gap-3 px-2 pt-1">
+        <div className="p-2.5 rounded-2xl bg-indigo-600 text-white shadow-sm shadow-indigo-600/20">
+          <SettingsIcon className="w-5 h-5" />
+        </div>
+        <div>
+          <h1 className="text-xl font-extrabold text-slate-900 dark:text-white">
+            Einstellungen & Verwaltung
+          </h1>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Stammdaten, Kategorien, Buckets, Geldquellen & Datensicherung
+          </p>
+        </div>
+      </div>
+
       {/* Kinder verwalten */}
-      <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 shadow-xs space-y-4">
+      <section className="rounded-3xl bg-white/95 dark:bg-slate-900/95 border border-indigo-100 dark:border-indigo-900/50 p-5 sm:p-6 shadow-xs space-y-4">
         <div className="flex items-center gap-2.5">
           <div className="p-2 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400">
             <Users className="w-5 h-5" />
           </div>
-          <h1 className="text-lg font-extrabold text-slate-900 dark:text-white">
+          <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
             Kinder verwalten
-          </h1>
+          </h2>
         </div>
 
         <div className="space-y-2.5">
@@ -464,41 +626,108 @@ export function SettingsPage() {
               key={cat.id}
               className="py-3 flex flex-wrap items-center justify-between gap-3"
             >
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center">
-                  <CategoryIcon name={cat.icon} className="w-4 h-4" />
+              <div className="flex items-center gap-3 flex-1 min-w-[220px]">
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditingIconCatId((prev) => (prev === cat.id ? null : cat.id))
+                    }
+                    className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-950/60 hover:text-blue-600 dark:hover:text-blue-400 flex items-center justify-center shrink-0 transition-colors"
+                    title="Icon ändern"
+                  >
+                    <CategoryIcon name={cat.icon} className="w-4 h-4" />
+                  </button>
+
+                  {editingIconCatId === cat.id && (
+                    <div className="absolute left-0 top-full mt-2 z-30 w-64 p-2.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl grid grid-cols-6 gap-1.5">
+                      {AVAILABLE_ICONS.map((icon) => (
+                        <button
+                          key={icon}
+                          type="button"
+                          onClick={() => {
+                            setEditingIconCatId(null);
+                            if (icon !== cat.icon) {
+                              handleUpdateCategory(cat.id, { icon });
+                            }
+                          }}
+                          title={ICON_LABELS[icon] ?? icon}
+                          className={`p-2 rounded-xl flex items-center justify-center transition-colors ${
+                            cat.icon === icon
+                              ? 'bg-blue-600 text-white'
+                              : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          <CategoryIcon name={icon} className="w-4 h-4" />
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
-                <div>
-                  <p className="text-sm font-bold text-slate-900 dark:text-white">
-                    {cat.name}
-                  </p>
-                  <p className="text-xs text-slate-500">
-                    {getBucketLabel(cat.bucket)} · Einheit: {cat.unit_type}
-                  </p>
+                <div className="flex flex-wrap items-center gap-2 flex-1">
+                  <input
+                    type="text"
+                    defaultValue={cat.name}
+                    onBlur={(e) => {
+                      const next = e.target.value.trim();
+                      if (next && next !== cat.name) {
+                        handleUpdateCategory(cat.id, { name: next });
+                      }
+                    }}
+                    className="px-2.5 py-1 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-bold text-slate-900 dark:text-white max-w-[190px]"
+                  />
+                  <select
+                    value={cat.bucket}
+                    onChange={(e) =>
+                      handleUpdateCategory(cat.id, { bucket: e.target.value })
+                    }
+                    className="px-2 py-1 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300"
+                  >
+                    {bucketsList.map((b) => (
+                      <option key={b.key} value={b.key}>
+                        {b.label}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="text-xs text-slate-400">
+                    ({cat.unit_type})
+                  </span>
                 </div>
               </div>
 
-              {(cat.unit_type === 'km' || cat.unit_type === 'days') && (
-                <div className="flex items-center gap-2">
-                  <span className="text-xs text-slate-500">Satz (€):</span>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={rateEdits[cat.id] ?? String(cat.unit_rate)}
-                    onChange={(e) =>
-                      setRateEdits((prev) => ({ ...prev, [cat.id]: e.target.value }))
-                    }
-                    className="w-20 px-2.5 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold"
-                  />
-                  <button
-                    onClick={() => handleSaveRate(cat.id)}
-                    className="p-2 rounded-xl bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 hover:bg-blue-100"
-                    title="Satz speichern"
-                  >
-                    <Save className="w-4 h-4" />
-                  </button>
-                </div>
-              )}
+              <div className="flex items-center gap-2">
+                {(cat.unit_type === 'km' || cat.unit_type === 'days') && (
+                  <>
+                    <span className="text-xs text-slate-500">Satz (€):</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={rateEdits[cat.id] ?? String(cat.unit_rate)}
+                      onChange={(e) =>
+                        setRateEdits((prev) => ({ ...prev, [cat.id]: e.target.value }))
+                      }
+                      className="w-20 px-2.5 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleSaveRate(cat.id)}
+                      className="p-2 rounded-xl bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 hover:bg-blue-100"
+                      title="Satz speichern"
+                    >
+                      <Save className="w-4 h-4" />
+                    </button>
+                  </>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => handleDeleteCategory(cat.id, cat.name)}
+                  className="p-2 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                  title="Kategorie löschen"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           ))}
         </div>
@@ -753,6 +982,49 @@ export function SettingsPage() {
           <Download className="w-4 h-4" />
           <span>CSV exportieren</span>
         </button>
+      </section>
+
+      {/* Voll-Backup (JSON) */}
+      <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h2 className="text-base font-extrabold text-slate-900 dark:text-white">
+            Voll-Backup (JSON)
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Sichert & stellt alles wieder her: Kinder, Buckets, Geldquellen, Kategorien, Daueraufträge & Buchungen.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <input
+            ref={backupInputRef}
+            type="file"
+            accept=".json,application/json"
+            onChange={handleRestoreBackupJson}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={handleExportBackupJson}
+            className="px-4 py-2.5 rounded-2xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 font-bold text-sm flex items-center gap-2"
+          >
+            <Download className="w-4 h-4" />
+            <span>Backup erstellen</span>
+          </button>
+          <button
+            type="button"
+            disabled={restoringBackup}
+            onClick={() => backupInputRef.current?.click()}
+            className="px-4 py-2.5 rounded-2xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 font-bold text-sm flex items-center gap-2 disabled:opacity-50"
+          >
+            {restoringBackup ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Upload className="w-4 h-4" />
+            )}
+            <span>Backup einspielen</span>
+          </button>
+        </div>
       </section>
 
       {/* Alle Buchungen löschen (für Tests) */}
