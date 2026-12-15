@@ -32,8 +32,10 @@ import {
   Dumbbell,
   Ticket,
   Camera,
+  Landmark,
+  CreditCard,
 } from 'lucide-react';
-import type { BucketItem, SourceItem } from '../types/database';
+import type { BucketItem, PaymentMethodItem, SourceItem } from '../types/database';
 
 const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   Wallet,
@@ -68,6 +70,8 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   Dumbbell,
   Ticket,
   Camera,
+  Landmark,
+  CreditCard,
 };
 
 export const AVAILABLE_ICONS = Object.keys(ICON_MAP);
@@ -105,6 +109,8 @@ export const ICON_LABELS: Record<string, string> = {
   Dumbbell: 'Sport / Verein',
   Ticket: 'Eintritt / Kino',
   Camera: 'Hobby / Foto',
+  Landmark: 'Bank / Konto',
+  CreditCard: 'Kreditkarte',
 };
 
 export function CategoryIcon({
@@ -123,25 +129,35 @@ export const DEFAULT_SOURCES: SourceItem[] = [
   { key: 'oma_familie', label: 'Oma / Familie' },
 ];
 
+export const DEFAULT_PAYMENT_METHODS: PaymentMethodItem[] = [
+  { key: 'dkb', label: 'DKB', icon: 'Landmark' },
+  { key: 'revolut', label: 'Revolut', icon: 'Smartphone' },
+  { key: 'paypal', label: 'PayPal', icon: 'Wallet' },
+  { key: 'giro', label: 'Giro', icon: 'Landmark' },
+  { key: 'amex', label: 'Amex', icon: 'CreditCard' },
+  { key: 'easybank_visa', label: 'easyBank VISA', icon: 'CreditCard' },
+  { key: 'lh_master', label: 'LH Master', icon: 'Plane' },
+  { key: 'bar', label: 'Bar', icon: 'Banknote' },
+  { key: 'kk', label: 'KK', icon: 'CreditCard' },
+];
+
 export const SOURCE_LABELS: Record<string, string> = {
   eltern: 'Eltern',
   oma_familie: 'Oma / Familie',
 };
 
 export const DEFAULT_BUCKETS: BucketItem[] = [
-  { key: 'alltag', label: 'Alltag & Konsum' },
-  { key: 'meilenstein', label: 'Meilensteine' },
+  { key: 'alltag', label: 'Alltag & Laufendes' },
+  { key: 'meilenstein', label: 'Wohnen, Studium & Meilensteine' },
   { key: 'urlaub', label: 'Urlaub' },
   { key: 'vorsorge', label: 'Vorsorge & Sparen' },
-  { key: 'foerderung', label: 'Freizeit & Förderung' },
 ];
 
 export const BUCKET_LABELS: Record<string, string> = {
-  alltag: 'Alltag & Konsum',
-  meilenstein: 'Meilensteine',
+  alltag: 'Alltag & Laufendes',
+  meilenstein: 'Wohnen, Studium & Meilensteine',
   urlaub: 'Urlaub',
   vorsorge: 'Vorsorge & Sparen',
-  foerderung: 'Freizeit & Förderung',
 };
 
 export function formatIntervalLabel(intervalMonths: number): string {
@@ -159,10 +175,12 @@ export function formatIntervalLabel(intervalMonths: number): string {
   }
 }
 
-export function formatCurrency(amount: number): string {
+export function formatCurrency(amount: number, decimals = 2): string {
   return new Intl.NumberFormat('de-DE', {
     style: 'currency',
     currency: 'EUR',
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
   }).format(amount);
 }
 

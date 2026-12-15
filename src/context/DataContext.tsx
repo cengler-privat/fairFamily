@@ -10,11 +10,18 @@ import { supabase } from '../lib/supabase';
 import { executeDueRecurringRules } from '../lib/recurring';
 import { useAuth } from './AuthContext';
 import { ConfirmModal, type ConfirmOptions } from '../components/ConfirmModal';
-import { DEFAULT_BUCKETS, BUCKET_LABELS, DEFAULT_SOURCES, SOURCE_LABELS } from '../lib/icons';
+import {
+  DEFAULT_BUCKETS,
+  BUCKET_LABELS,
+  DEFAULT_SOURCES,
+  SOURCE_LABELS,
+  DEFAULT_PAYMENT_METHODS,
+} from '../lib/icons';
 import type {
   BucketItem,
   Category,
   Child,
+  PaymentMethodItem,
   RecurringRule,
   SourceItem,
   Transaction,
@@ -33,6 +40,8 @@ interface DataContextValue {
   categories: Category[];
   sourcesList: SourceItem[];
   getSourceLabel: (key: string) => string;
+  paymentMethodsList: PaymentMethodItem[];
+  getPaymentMethod: (key: string | null) => PaymentMethodItem | undefined;
   transactions: Transaction[];
   recurringRules: RecurringRule[];
   loading: boolean;
@@ -51,6 +60,9 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const [bucketsList, setBucketsList] = useState<BucketItem[]>(DEFAULT_BUCKETS);
   const [categories, setCategories] = useState<Category[]>([]);
   const [sourcesList, setSourcesList] = useState<SourceItem[]>(DEFAULT_SOURCES);
+  const [paymentMethodsList, setPaymentMethodsList] = useState<PaymentMethodItem[]>(
+    DEFAULT_PAYMENT_METHODS
+  );
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [recurringRules, setRecurringRules] = useState<RecurringRule[]>([]);
   const [loading, setLoading] = useState(true);
@@ -104,24 +116,36 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
 
     setLoading(true);
     try {
-      const [childrenRes, bucketsRes, categoriesRes, sourcesRes, txRes, rulesRes] = await Promise.all([
-        supabase.from('children').select('*').order('created_at', { ascending: true }),
-        supabase.from('buckets').select('*').order('created_at', { ascending: true }),
-        supabase.from('categories').select('*').order('name', { ascending: true }),
-        supabase.from('sources').select('*').order('created_at', { ascending: true }),
-        supabase
-          .from('transactions')
-          .select('*')
-          .order('date', { ascending: false })
-          .order('created_at', { ascending: false }),
-        supabase.from('recurring_rules').select('*').order('day_of_month', { ascending: true }),
-      ]);
+      const [childrenRes, bucketsRes, categoriesRes, sourcesRes, paymentMethodsRes, txRes, rulesRes] =
+        await Promise.all([
+          supabase.from('children').select('*').order('created_at', { ascending: true }),
+          supabase.from('buckets').select('*').order('created_at', { ascending: true }),
+          supabase.from('categories').select('*').order('name', { ascending: true }),
+          supabase.from('sources').select('*').order('created_at', { ascending: true }),
+          supabase.from('payment_methods').select('*').order('created_at', { ascending: true }),
+          supabase
+            .from('transactions')
+            .select('*')
+            .order('date', { ascending: false })
+            .order('created_at', { ascending: false }),
+          supabase.from('recurring_rules').select('*').order('day_of_month', { ascending: true }),
+        ]);
 
       if (childrenRes.data) setChildrenList(childrenRes.data as Child[]);
       if (bucketsRes.data && bucketsRes.data.length > 0) {
         setBucketsList(bucketsRes.data as BucketItem[]);
       } else {
         setBucketsList(DEFAULT_BUCKETS);
+      }
+      if (sourcesRes.data && sourcesRes.data.length > 0) {
+        setSourcesList(sourcesRes.data as SourceItem[]);
+      } else {
+        setSourcesList(DEFAULT_SOURCES);
+      }
+      if (paymentMethodsRes.data && paymentMethodsRes.data.length > 0) {
+        setPaymentMethodsList(paymentMethodsRes.data as PaymentMethodItem[]);
+      } else {
+        setPaymentMethodsList(DEFAULT_PAYMENT_METHODS);
       }
       if (sourcesRes.data && sourcesRes.data.length > 0) {
         setSourcesList(sourcesRes.data as SourceItem[]);
@@ -205,6 +229,17 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     [bucketsList]
   );
 
+  const getPaymentMethod = useCallback(
+    (key: string | null) => {
+      if (!key) return undefined;
+      return (
+        paymentMethodsList.find((pm) => pm.key === key) ??
+        DEFAULT_PAYMENT_METHODS.find((pm) => pm.key === key)
+      );
+    },
+    [paymentMethodsList]
+  );
+
   return (
     <DataContext.Provider
       value={{
@@ -214,6 +249,8 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         categories,
         sourcesList,
         getSourceLabel,
+        paymentMethodsList,
+        getPaymentMethod,
         transactions,
         recurringRules,
         loading,

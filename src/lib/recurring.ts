@@ -49,11 +49,12 @@ export async function executeDueRecurringRules(): Promise<string[]> {
       category_id: rule.category_id,
       date: txDate,
       source: rule.source,
+      payment_method: rule.payment_method ?? null,
       is_in_kind: Boolean(rule.is_in_kind),
       is_gift: Boolean(rule.is_gift),
       quantity: 1,
       unit_price: rule.amount,
-      note: `${rule.title} (Dauerauftrag)`,
+      note: rule.title,
       is_recurring_instance: true,
       ai_extracted: false,
     });

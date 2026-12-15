@@ -6,14 +6,26 @@ import { formatCurrency, formatIntervalLabel, getErrorMessage } from '../lib/ico
 import type { RecurringRule, TransactionSource } from '../types/database';
 
 export function RecurringPage() {
-  const { childrenList, categories, sourcesList, getSourceLabel, recurringRules, transactions, refreshData, showToast, confirmAction } =
-    useData();
+  const {
+    childrenList,
+    categories,
+    sourcesList,
+    getSourceLabel,
+    paymentMethodsList,
+    getPaymentMethod,
+    recurringRules,
+    transactions,
+    refreshData,
+    showToast,
+    confirmAction,
+  } = useData();
 
   const [title, setTitle] = useState('');
   const [childId, setChildId] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const [amount, setAmount] = useState('');
   const [source, setSource] = useState<TransactionSource>('eltern');
+  const [paymentMethod, setPaymentMethod] = useState('');
   const [isInKind, setIsInKind] = useState(false);
   const [isGift, setIsGift] = useState(false);
   const [intervalPreset, setIntervalPreset] = useState<string>('1');
@@ -50,6 +62,7 @@ export function RecurringPage() {
     setChildId('');
     setCategoryId('');
     setSource(sourcesList[0]?.key || 'eltern');
+    setPaymentMethod('');
     setIsInKind(false);
     setIsGift(false);
     setIntervalPreset('1');
@@ -65,6 +78,7 @@ export function RecurringPage() {
     setCategoryId(rule.category_id ?? '');
     setAmount(String(rule.amount));
     setSource(rule.source);
+    setPaymentMethod(rule.payment_method ?? '');
     setIsInKind(rule.is_in_kind);
     setIsGift(rule.is_gift);
     const presetStr = String(rule.interval_months);
@@ -102,6 +116,7 @@ export function RecurringPage() {
         title: title.trim(),
         amount: numAmount,
         source,
+        payment_method: paymentMethod || null,
         is_in_kind: isInKind,
         is_gift: isGift,
         interval_months: intervalMonths,
@@ -224,11 +239,12 @@ export function RecurringPage() {
         category_id: backfillRule.category_id,
         date: `${m}-${dayStr}`,
         source: backfillRule.source,
+        payment_method: backfillRule.payment_method ?? null,
         is_in_kind: Boolean(backfillRule.is_in_kind),
         is_gift: Boolean(backfillRule.is_gift),
         quantity: 1,
         unit_price: backfillRule.amount,
-        note: `${backfillRule.title} (Dauerauftrag)`,
+        note: backfillRule.title,
         is_recurring_instance: true,
         ai_extracted: false,
       }));
@@ -320,6 +336,19 @@ export function RecurringPage() {
             {sourcesList.map((src) => (
               <option key={src.key} value={src.key}>
                 {src.label}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={paymentMethod}
+            onChange={(e) => setPaymentMethod(e.target.value)}
+            className="px-4 py-3 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+          >
+            <option value="">Zahlungsmittel (optional)</option>
+            {paymentMethodsList.map((pm) => (
+              <option key={pm.key} value={pm.key}>
+                {pm.label}
               </option>
             ))}
           </select>
@@ -467,6 +496,9 @@ export function RecurringPage() {
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                       {formatIntervalLabel(rule.interval_months)} am {rule.day_of_month}. ·{' '}
                       {cat?.name ?? 'Kategorie'} · {getSourceLabel(rule.source)}
+                      {rule.payment_method && getPaymentMethod(rule.payment_method)
+                        ? ` · ${getPaymentMethod(rule.payment_method)!.label}`
+                        : ''}
                       {rule.last_executed_month
                         ? ` · Zuletzt: ${rule.last_executed_month}`
                         : ''}

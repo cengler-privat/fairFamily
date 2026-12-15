@@ -9,6 +9,7 @@ import {
   Users,
   Gift,
   Package,
+  Copy,
 } from 'lucide-react';
 import { useData } from '../context/DataContext';
 import { supabase } from '../lib/supabase';
@@ -35,13 +36,15 @@ export function QuickBookingModal({
   editingTransaction = null,
   prefill = null,
 }: QuickBookingModalProps) {
-  const { childrenList, categories, sourcesList, refreshData, showToast } = useData();
+  const { childrenList, categories, sourcesList, paymentMethodsList, refreshData, showToast } =
+    useData();
 
   const [childSelection, setChildSelection] = useState<string>('');
   const [categoryId, setCategoryId] = useState<string>('');
   const [amountInput, setAmountInput] = useState<string>('');
   const [quantityInput, setQuantityInput] = useState<string>('1');
   const [source, setSource] = useState<TransactionSource>('eltern');
+  const [paymentMethod, setPaymentMethod] = useState<string>('');
   const [isInKind, setIsInKind] = useState<boolean>(false);
   const [isGift, setIsGift] = useState<boolean>(false);
   const [date, setDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
@@ -69,6 +72,7 @@ export function QuickBookingModal({
       setReceiptPath(editingTransaction.receipt_path);
       setAiExtracted(editingTransaction.ai_extracted);
       setSource(editingTransaction.source);
+      setPaymentMethod(editingTransaction.payment_method ?? '');
       setIsInKind(editingTransaction.is_in_kind);
       setIsGift(editingTransaction.is_gift);
 
@@ -89,6 +93,7 @@ export function QuickBookingModal({
     setReceiptPath(null);
     setAiExtracted(false);
     setSource(sourcesList[0]?.key || 'eltern');
+    setPaymentMethod('');
     setIsInKind(false);
     setIsGift(false);
 
@@ -209,6 +214,7 @@ export function QuickBookingModal({
             category_id: categoryId,
             date,
             source,
+            payment_method: paymentMethod || null,
             is_in_kind: isInKind,
             is_gift: isGift,
             quantity: isUnitBased ? parsedQty : 1,
@@ -235,6 +241,7 @@ export function QuickBookingModal({
             category_id: categoryId,
             date,
             source,
+            payment_method: paymentMethod || null,
             is_in_kind: isInKind,
             is_gift: isGift,
             quantity: halfQty,
@@ -254,6 +261,7 @@ export function QuickBookingModal({
             category_id: categoryId,
             date,
             source,
+            payment_method: paymentMethod || null,
             is_in_kind: isInKind,
             is_gift: isGift,
             quantity: isUnitBased ? parsedQty : 1,
@@ -275,6 +283,41 @@ export function QuickBookingModal({
         getErrorMessage(err, 'Speichern fehlgeschlagen'),
         'error'
       );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDuplicate = async () => {
+    if (!childSelection || !categoryId || computedTotal <= 0) {
+      showToast('Bitte alle Pflichtfelder gültig ausfüllen.', 'error');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const { error } = await supabase.from('transactions').insert({
+        child_id: childSelection,
+        category_id: categoryId,
+        date,
+        source,
+        payment_method: paymentMethod || null,
+        is_in_kind: isInKind,
+        is_gift: isGift,
+        quantity: isUnitBased ? parsedQty : 1,
+        unit_price: isUnitBased ? selectedCategory?.unit_rate ?? 1 : parsedAmount,
+        note: note || null,
+        receipt_path: receiptPath,
+        ai_extracted: aiExtracted,
+        is_recurring_instance: false,
+      });
+      if (error) throw error;
+
+      showToast('Kopie als neue Buchung gespeichert!', 'success');
+      await refreshData();
+      onClose();
+    } catch (err) {
+      showToast(getErrorMessage(err, 'Kopieren fehlgeschlagen'), 'error');
     } finally {
       setSaving(false);
     }
@@ -519,6 +562,33 @@ export function QuickBookingModal({
             </div>
           </div>
 
+          {/* Zahlungsmittel */}
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
+              Zahlungsmittel (optional)
+            </label>
+            <div className="flex flex-wrap gap-1.5">
+              {paymentMethodsList.map((pm) => {
+                const selected = paymentMethod === pm.key;
+                return (
+                  <button
+                    key={pm.key}
+                    type="button"
+                    onClick={() => setPaymentMethod(selected ? '' : pm.key)}
+                    className={`inline-flex items-center gap-1.5 py-2 px-3 rounded-xl text-xs font-semibold border transition-all ${
+                      selected
+                        ? 'border-blue-600 bg-blue-600 text-white'
+                        : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    <CategoryIcon name={pm.icon} className="w-3.5 h-3.5" />
+                    <span>{pm.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Merkmale: Sachwert & Geschenk */}
           <div className="grid grid-cols-2 gap-2.5">
             <button
@@ -563,20 +633,35 @@ export function QuickBookingModal({
           </div>
 
           {/* Submit */}
-          <button
-            type="submit"
-            disabled={saving || analyzing}
-            className="w-full py-4 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-base shadow-lg shadow-blue-600/25 transition-all disabled:opacity-60 flex items-center justify-center gap-2"
-          >
-            {saving && <Loader2 className="w-5 h-5 animate-spin" />}
-            <span>
-              {editingTransaction
-                ? `Änderungen speichern (${formatCurrency(computedTotal)})`
-                : childSelection === 'BOTH'
-                  ? `50/50 Split verbuchen (${formatCurrency(computedTotal)})`
-                  : `Verbuchen (${formatCurrency(computedTotal)})`}
-            </span>
-          </button>
+          <div className="flex items-center gap-2.5">
+            <button
+              type="submit"
+              disabled={saving || analyzing}
+              className="flex-1 py-4 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-base shadow-lg shadow-blue-600/25 transition-all disabled:opacity-60 flex items-center justify-center gap-2"
+            >
+              {saving && <Loader2 className="w-5 h-5 animate-spin" />}
+              <span>
+                {editingTransaction
+                  ? `Änderungen speichern (${formatCurrency(computedTotal)})`
+                  : childSelection === 'BOTH'
+                    ? `50/50 Split verbuchen (${formatCurrency(computedTotal)})`
+                    : `Verbuchen (${formatCurrency(computedTotal)})`}
+              </span>
+            </button>
+
+            {editingTransaction && (
+              <button
+                type="button"
+                disabled={saving || analyzing}
+                onClick={handleDuplicate}
+                title="Als neue Buchung kopieren"
+                aria-label="Als neue Buchung kopieren"
+                className="p-4 rounded-2xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-all disabled:opacity-60 flex items-center justify-center shrink-0"
+              >
+                <Copy className="w-5 h-5" />
+              </button>
+            )}
+          </div>
         </form>
       </div>
     </div>

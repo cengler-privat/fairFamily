@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
+  BarChart3,
   FileSpreadsheet,
   Repeat,
   Settings,
@@ -23,6 +24,7 @@ interface LayoutProps {
 
 const NAV_ITEMS = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
+  { to: '/analytics', label: 'Auswertung', icon: BarChart3 },
   { to: '/import', label: 'Import', icon: FileSpreadsheet },
   { to: '/recurring', label: 'Daueraufträge', icon: Repeat },
 ];
@@ -176,7 +178,7 @@ export function Layout({ children, onOpenQuickBooking }: LayoutProps) {
 
       {/* Mobile Bottom Navigation */}
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-t border-slate-200 dark:border-slate-800 pb-safe">
-        <div className="grid grid-cols-3 h-16">
+        <div className="grid grid-cols-4 h-16">
           {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
             <NavLink
               key={to}

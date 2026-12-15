@@ -12,8 +12,14 @@ import {
   Save,
   Loader2,
   AlertTriangle,
+  Palette,
+  Sun,
+  Moon,
+  Check,
+  CreditCard,
 } from 'lucide-react';
 import { useData } from '../context/DataContext';
+import { DARK_THEME_PRESETS, useTheme } from '../context/ThemeContext';
 import { supabase } from '../lib/supabase';
 import { deleteReceiptFiles } from '../lib/ai';
 import { AVAILABLE_ICONS, CategoryIcon, ICON_LABELS, getErrorMessage } from '../lib/icons';
@@ -28,12 +34,15 @@ export function SettingsPage() {
     categories,
     sourcesList,
     getSourceLabel,
+    paymentMethodsList,
+    getPaymentMethod,
     recurringRules,
     transactions,
     refreshData,
     showToast,
     confirmAction,
   } = useData();
+  const { theme, darkVariant, setTheme, setDarkVariant } = useTheme();
 
   // Neues Kind
   const [newChildName, setNewChildName] = useState('');
@@ -48,6 +57,14 @@ export function SettingsPage() {
   // Neue Geldquelle
   const [newSourceLabel, setNewSourceLabel] = useState('');
   const [savingSource, setSavingSource] = useState(false);
+
+  // Neues Zahlungsmittel
+  const [newPmLabel, setNewPmLabel] = useState('');
+  const [newPmIcon, setNewPmIcon] = useState('CreditCard');
+  const [pmIconPickerOpen, setPmIconPickerOpen] = useState(false);
+  const [editingIconPmKey, setEditingIconPmKey] = useState<string | null>(null);
+  const [savingPm, setSavingPm] = useState(false);
+
   const [deletingAllTx, setDeletingAllTx] = useState(false);
   const [restoringBackup, setRestoringBackup] = useState(false);
   const backupInputRef = useRef<HTMLInputElement>(null);
@@ -294,6 +311,66 @@ export function SettingsPage() {
     await refreshData();
   };
 
+  const handleAddPaymentMethod = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const label = newPmLabel.trim();
+    if (!label) return;
+    const key = slugifyKey(label);
+    if (!key) {
+      showToast('Ungültiger Name für Zahlungsmittel.', 'error');
+      return;
+    }
+
+    setSavingPm(true);
+    try {
+      const { error } = await supabase
+        .from('payment_methods')
+        .insert({ key, label, icon: newPmIcon });
+      if (error) throw error;
+      setNewPmLabel('');
+      showToast('Zahlungsmittel hinzugefügt!', 'success');
+      await refreshData();
+    } catch (err) {
+      showToast(
+        getErrorMessage(err, 'Zahlungsmittel konnte nicht gespeichert werden'),
+        'error'
+      );
+    } finally {
+      setSavingPm(false);
+    }
+  };
+
+  const handleUpdatePaymentMethod = async (
+    key: string,
+    patch: { label?: string; icon?: string }
+  ) => {
+    const { error } = await supabase.from('payment_methods').update(patch).eq('key', key);
+    if (error) {
+      showToast(getErrorMessage(error, 'Aktualisieren fehlgeschlagen'), 'error');
+      return;
+    }
+    showToast('Zahlungsmittel aktualisiert.', 'success');
+    await refreshData();
+  };
+
+  const handleDeletePaymentMethod = async (key: string, label: string) => {
+    const ok = await confirmAction({
+      title: 'Zahlungsmittel löschen',
+      message: `Möchtest du das Zahlungsmittel "${label}" wirklich löschen?`,
+      confirmLabel: 'Löschen',
+      variant: 'danger',
+    });
+    if (!ok) return;
+
+    const { error } = await supabase.from('payment_methods').delete().eq('key', key);
+    if (error) {
+      showToast(getErrorMessage(error, 'Löschen fehlgeschlagen'), 'error');
+      return;
+    }
+    showToast('Zahlungsmittel gelöscht.', 'info');
+    await refreshData();
+  };
+
   const handleDeleteAllTransactions = async () => {
     const ok = await confirmAction({
       title: 'Alle Buchungen löschen',
@@ -369,6 +446,7 @@ export function SettingsPage() {
       children: childrenList,
       buckets: bucketsList,
       sources: sourcesList,
+      paymentMethods: paymentMethodsList,
       categories,
       recurringRules,
       transactions,
@@ -397,6 +475,7 @@ export function SettingsPage() {
         children?: Array<Record<string, unknown>>;
         buckets?: Array<Record<string, unknown>>;
         sources?: Array<Record<string, unknown>>;
+        paymentMethods?: Array<Record<string, unknown>>;
         categories?: Array<Record<string, unknown>>;
         recurringRules?: Array<Record<string, unknown>>;
         transactions?: Array<Record<string, unknown>>;
@@ -422,6 +501,12 @@ export function SettingsPage() {
         const { error } = await supabase
           .from('sources')
           .upsert(parsed.sources, { onConflict: 'key' });
+        if (error) throw error;
+      }
+      if (parsed.paymentMethods?.length) {
+        const { error } = await supabase
+          .from('payment_methods')
+          .upsert(parsed.paymentMethods, { onConflict: 'key' });
         if (error) throw error;
       }
       if (parsed.children?.length) {
@@ -469,6 +554,7 @@ export function SettingsPage() {
       'Kind',
       'Kategorie',
       'Quelle',
+      'Zahlungsmittel',
       'Sachwert',
       'Geschenk',
       'Menge',
@@ -483,6 +569,7 @@ export function SettingsPage() {
         childMap.get(tx.child_id) ?? '',
         (tx.category_id ? catMap.get(tx.category_id) : '') ?? '',
         getSourceLabel(tx.source),
+        (tx.payment_method ? getPaymentMethod(tx.payment_method)?.label : '') ?? '',
         tx.is_in_kind ? 'Ja' : 'Nein',
         tx.is_gift ? 'Ja' : 'Nein',
         tx.quantity.toFixed(2).replace('.', ','),
@@ -518,6 +605,93 @@ export function SettingsPage() {
           </p>
         </div>
       </div>
+
+      {/* Darstellung & Dark Modes */}
+      <section className="rounded-3xl bg-white/95 dark:bg-slate-900/95 border border-indigo-100 dark:border-indigo-900/50 p-5 sm:p-6 shadow-xs space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400">
+              <Palette className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                Darstellung & Dark Modes
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Wähle zwischen Light Mode und 4 abgestimmten Dark-Mode-Farbwelten.
+              </p>
+            </div>
+          </div>
+
+          <div className="inline-flex rounded-2xl bg-slate-100 dark:bg-slate-800 p-1 text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => setTheme('light')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl transition-colors ${
+                theme === 'light'
+                  ? 'bg-white text-slate-900 shadow-2xs'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              <Sun className="w-3.5 h-3.5" />
+              <span>Light</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTheme('dark')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl transition-colors ${
+                theme === 'dark'
+                  ? 'bg-slate-900 text-white shadow-2xs'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              <Moon className="w-3.5 h-3.5" />
+              <span>Dark</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {DARK_THEME_PRESETS.map((preset) => {
+            const active = theme === 'dark' && darkVariant === preset.id;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => setDarkVariant(preset.id)}
+                className={`text-left p-3.5 rounded-2xl border-2 transition-all ${
+                  active
+                    ? 'border-blue-600 bg-blue-50/40 dark:bg-slate-800/80 shadow-xs'
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 hover:border-slate-300 dark:hover:border-slate-700'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 mb-2.5">
+                  <div className="flex items-center gap-1.5">
+                    {preset.swatches.map((color, idx) => (
+                      <span
+                        key={idx}
+                        className="w-4 h-4 rounded-full border border-white/20 shadow-2xs"
+                        style={{ backgroundColor: color }}
+                      />
+                    ))}
+                  </div>
+                  {active && (
+                    <span className="w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center">
+                      <Check className="w-3 h-3" />
+                    </span>
+                  )}
+                </div>
+                <p className="text-sm font-bold text-slate-900 dark:text-white">
+                  {preset.name}
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                  {preset.description}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+      </section>
 
       {/* Kinder verwalten */}
       <section className="rounded-3xl bg-white/95 dark:bg-slate-900/95 border border-indigo-100 dark:border-indigo-900/50 p-5 sm:p-6 shadow-xs space-y-4">
@@ -958,6 +1132,152 @@ export function SettingsPage() {
             className="py-2.5 px-4 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm flex items-center gap-1.5"
           >
             {savingSource ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+            <span>Hinzufügen</span>
+          </button>
+        </form>
+      </section>
+
+      {/* Zahlungsmittel verwalten */}
+      <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 shadow-xs space-y-4">
+        <div className="flex items-center gap-2.5">
+          <div className="p-2 rounded-xl bg-sky-50 dark:bg-sky-950/60 text-sky-600 dark:text-sky-400">
+            <CreditCard className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
+              Zahlungsmittel verwalten
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              z. B. DKB, Revolut, PayPal, Giro, Amex, easyBank VISA, LH Master, Bar, KK.
+            </p>
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          {paymentMethodsList.map((pm) => (
+            <div
+              key={pm.key}
+              className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/60"
+            >
+              <div className="flex items-center gap-3 flex-1 min-w-0">
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditingIconPmKey((prev) => (prev === pm.key ? null : pm.key))
+                    }
+                    className="w-9 h-9 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-blue-500 flex items-center justify-center shrink-0 transition-colors"
+                    title="Icon ändern"
+                  >
+                    <CategoryIcon name={pm.icon} className="w-4 h-4" />
+                  </button>
+
+                  {editingIconPmKey === pm.key && (
+                    <div className="absolute left-0 top-full mt-2 z-30 w-64 p-2.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl grid grid-cols-6 gap-1.5">
+                      {AVAILABLE_ICONS.map((icon) => (
+                        <button
+                          key={icon}
+                          type="button"
+                          onClick={() => {
+                            setEditingIconPmKey(null);
+                            if (icon !== pm.icon) {
+                              handleUpdatePaymentMethod(pm.key, { icon });
+                            }
+                          }}
+                          title={ICON_LABELS[icon] ?? icon}
+                          className={`p-2 rounded-xl flex items-center justify-center transition-colors ${
+                            pm.icon === icon
+                              ? 'bg-blue-600 text-white'
+                              : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          <CategoryIcon name={icon} className="w-4 h-4" />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <input
+                  type="text"
+                  defaultValue={pm.label}
+                  onBlur={(e) => {
+                    const next = e.target.value.trim();
+                    if (next && next !== pm.label) {
+                      handleUpdatePaymentMethod(pm.key, { label: next });
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-bold flex-1 max-w-xs"
+                />
+                <span className="text-xs text-slate-400 font-mono hidden sm:inline">
+                  {pm.key}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => handleDeletePaymentMethod(pm.key, pm.label)}
+                className="p-2 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                title="Zahlungsmittel löschen"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </div>
+          ))}
+        </div>
+
+        <form onSubmit={handleAddPaymentMethod} className="flex flex-wrap gap-2.5 pt-1">
+          <input
+            type="text"
+            placeholder="Neues Zahlungsmittel (z. B. N26, Klarna...)"
+            value={newPmLabel}
+            onChange={(e) => setNewPmLabel(e.target.value)}
+            required
+            className="flex-1 min-w-[180px] px-4 py-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+          />
+
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setPmIconPickerOpen((prev) => !prev)}
+              className="px-3 py-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm flex items-center gap-2"
+              title="Symbol wählen"
+            >
+              <CategoryIcon name={newPmIcon} className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              <span>{ICON_LABELS[newPmIcon] ?? newPmIcon}</span>
+              <span className="text-[10px] text-slate-400">▼</span>
+            </button>
+
+            {pmIconPickerOpen && (
+              <div className="absolute left-0 bottom-full mb-2 z-30 w-64 p-2.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl grid grid-cols-6 gap-1.5">
+                {AVAILABLE_ICONS.map((icon) => (
+                  <button
+                    key={icon}
+                    type="button"
+                    onClick={() => {
+                      setNewPmIcon(icon);
+                      setPmIconPickerOpen(false);
+                    }}
+                    title={ICON_LABELS[icon] ?? icon}
+                    className={`p-2 rounded-xl flex items-center justify-center transition-colors ${
+                      newPmIcon === icon
+                        ? 'bg-blue-600 text-white'
+                        : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    <CategoryIcon name={icon} className="w-4 h-4" />
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <button
+            type="submit"
+            disabled={savingPm}
+            className="py-2.5 px-4 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm flex items-center gap-1.5"
+          >
+            {savingPm ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
             <span>Hinzufügen</span>
           </button>
         </form>

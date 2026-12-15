@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart,
   Bar,
@@ -12,7 +12,6 @@ import {
   Legend,
 } from 'recharts';
 import {
-  Scale,
   Search,
   Receipt,
   Pencil,
@@ -23,8 +22,13 @@ import {
   Gift,
   Package,
   X,
+  SlidersHorizontal,
+  ChevronDown,
+  RotateCcw,
+  Check,
 } from 'lucide-react';
 import { useData } from '../context/DataContext';
+import { useTheme } from '../context/ThemeContext';
 import { supabase } from '../lib/supabase';
 import { deleteReceiptFiles } from '../lib/ai';
 import {
@@ -46,24 +50,94 @@ export function DashboardPage() {
     categories,
     sourcesList,
     getSourceLabel,
+    paymentMethodsList,
+    getPaymentMethod,
     transactions,
     loading,
     refreshData,
     showToast,
     confirmAction,
   } = useData();
+  const { theme } = useTheme();
+  const isDark = theme === 'dark';
+
+  const tooltipContentStyle = {
+    borderRadius: '12px',
+    border: isDark ? '1px solid rgba(148, 163, 184, 0.25)' : '1px solid #e2e8f0',
+    backgroundColor: isDark ? '#0f172a' : '#ffffff',
+    color: isDark ? '#f8fafc' : '#0f172a',
+    boxShadow: '0 10px 25px rgba(0,0,0,0.2)',
+  };
+
+  const tooltipLabelStyle = {
+    color: isDark ? '#f8fafc' : '#0f172a',
+    fontWeight: 700,
+    marginBottom: '4px',
+  };
 
   const [bucketFilter, setBucketFilter] = useState<BucketFilter>('all');
+  const [selectedCategoryIds, setSelectedCategoryIds] = useState<string[]>([]);
+  const [categoryDropdownOpen, setCategoryDropdownOpen] = useState(false);
+  const [showMoreFilters, setShowMoreFilters] = useState(false);
+  const categoryDropdownRef = useRef<HTMLDivElement>(null);
   const [excludedSources, setExcludedSources] = useState<string[]>([]);
   const [excludedChildIds, setExcludedChildIds] = useState<string[]>([]);
   const [showCash, setShowCash] = useState(true);
   const [showInKind, setShowInKind] = useState(true);
   const [onlyGifts, setOnlyGifts] = useState(false);
+  const [paymentMethodFilter, setPaymentMethodFilter] = useState<string>('all');
   const [timeframe, setTimeframe] = useState<TimeframeFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [previewReceiptPath, setPreviewReceiptPath] = useState<string | null>(null);
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
   const [balancePrefill, setBalancePrefill] = useState<QuickBookingPrefill | null>(null);
+
+  useEffect(() => {
+    if (!categoryDropdownOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (
+        categoryDropdownRef.current &&
+        !categoryDropdownRef.current.contains(e.target as Node)
+      ) {
+        setCategoryDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [categoryDropdownOpen]);
+
+  const toggleCategory = (catId: string) => {
+    setSelectedCategoryIds((prev) =>
+      prev.includes(catId) ? prev.filter((id) => id !== catId) : [...prev, catId]
+    );
+  };
+
+  const activeExtraFilterCount =
+    (bucketFilter !== 'all' ? 1 : 0) +
+    (excludedSources.length > 0 ? 1 : 0) +
+    (!showCash || !showInKind ? 1 : 0) +
+    (onlyGifts ? 1 : 0) +
+    (paymentMethodFilter !== 'all' ? 1 : 0);
+
+  const hasAnyFilter =
+    timeframe !== 'all' ||
+    selectedCategoryIds.length > 0 ||
+    excludedChildIds.length > 0 ||
+    activeExtraFilterCount > 0 ||
+    searchQuery.trim() !== '';
+
+  const resetAllFilters = () => {
+    setTimeframe('all');
+    setSelectedCategoryIds([]);
+    setBucketFilter('all');
+    setExcludedSources([]);
+    setExcludedChildIds([]);
+    setShowCash(true);
+    setShowInKind(true);
+    setOnlyGifts(false);
+    setPaymentMethodFilter('all');
+    setSearchQuery('');
+  };
 
   const categoryMap = useMemo(
     () => new Map(categories.map((c) => [c.id, c])),
@@ -128,10 +202,20 @@ export function DashboardPage() {
       if (!showCash && !tx.is_in_kind) return false;
       if (!showInKind && tx.is_in_kind) return false;
       if (onlyGifts && !tx.is_gift) return false;
+      if (paymentMethodFilter !== 'all' && tx.payment_method !== paymentMethodFilter) {
+        return false;
+      }
 
       if (bucketFilter !== 'all') {
         const cat = tx.category_id ? categoryMap.get(tx.category_id) : undefined;
         if (!cat || cat.bucket !== bucketFilter) return false;
+      }
+
+      if (
+        selectedCategoryIds.length > 0 &&
+        (!tx.category_id || !selectedCategoryIds.includes(tx.category_id))
+      ) {
+        return false;
       }
 
       if (timeframe === 'this_month' && !tx.date.startsWith(currentMonth)) {
@@ -156,7 +240,9 @@ export function DashboardPage() {
     showCash,
     showInKind,
     onlyGifts,
+    paymentMethodFilter,
     bucketFilter,
+    selectedCategoryIds,
     timeframe,
     categoryMap,
   ]);
@@ -200,7 +286,7 @@ export function DashboardPage() {
     const ahead = t1 > t2 ? c1 : c2;
     const behind = t1 > t2 ? c2 : c1;
     return {
-      text: `${ahead.name} hat aktuell ${formatCurrency(diff)} mehr erhalten`,
+      text: `${ahead.name} hat aktuell ${formatCurrency(diff, 0)} mehr erhalten`,
       aheadChild: ahead,
       behindChild: behind,
       diff,
@@ -304,23 +390,7 @@ export function DashboardPage() {
   return (
     <div className="space-y-6">
       {/* Saldo- & Ausgleichskarte */}
-      <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 shadow-xs">
-        <div className="flex items-center justify-between gap-3 mb-4">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400">
-              <Scale className="w-5 h-5" />
-            </div>
-            <div>
-              <h1 className="text-lg font-extrabold text-slate-900 dark:text-white">
-                Fairness-Saldo
-              </h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                {filteredTransactions.length} Buchungen im gewählten Filter
-              </p>
-            </div>
-          </div>
-        </div>
-
+      <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 shadow-xs">
         {childrenList.length === 0 ? (
           <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 text-sm">
             Bitte lege unter <strong>Einstellungen</strong> eure Kinder an, um zu starten.
@@ -330,14 +400,22 @@ export function DashboardPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
               {childrenList.map((child) => {
                 const sum = totalsByChild.get(child.id) ?? 0;
+                const active = !excludedChildIds.includes(child.id);
                 return (
-                  <div
+                  <button
                     key={child.id}
-                    className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/60 flex items-center justify-between"
+                    type="button"
+                    onClick={() => toggleChild(child.id)}
+                    className={`text-left p-4 rounded-2xl border-2 flex items-center justify-between transition-all ${
+                      active
+                        ? 'bg-slate-50 dark:bg-slate-800/70 border-slate-300 dark:border-slate-600 shadow-2xs'
+                        : 'bg-slate-100/50 dark:bg-slate-900/50 border-slate-200/60 dark:border-slate-800/60 opacity-45 grayscale'
+                    }`}
+                    title={active ? `${child.name} ausblenden` : `${child.name} einblenden`}
                   >
                     <div className="flex items-center gap-3">
                       <span
-                        className="w-3.5 h-10 rounded-full"
+                        className="w-3.5 h-10 rounded-full shrink-0"
                         style={{ backgroundColor: child.color_hex }}
                       />
                       <div>
@@ -345,11 +423,11 @@ export function DashboardPage() {
                           {child.name}
                         </p>
                         <p className="text-2xl font-extrabold text-slate-900 dark:text-white">
-                          {formatCurrency(sum)}
+                          {formatCurrency(sum, 0)}
                         </p>
                       </div>
                     </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>
@@ -386,127 +464,16 @@ export function DashboardPage() {
 
       {/* Filterleiste */}
       <section className="space-y-3">
-        {/* Bucket Tabs */}
-        <div className="flex gap-2 overflow-x-auto pb-1">
-          {[
-            { id: 'all', label: 'Gesamt' },
-            ...bucketsList.map((b) => ({ id: b.key, label: b.label })),
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => setBucketFilter(tab.id)}
-              className={`px-4 py-2 rounded-xl text-sm font-semibold whitespace-nowrap transition-colors ${
-                bucketFilter === tab.id
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Kinder-Pills, Quellen-Toggles & Zeitraum */}
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2">
-            {childrenList.length > 0 && (
-              <div className="flex flex-wrap gap-1.5 pr-2 border-r border-slate-200 dark:border-slate-800">
-                {childrenList.map((child) => {
-                  const active = !excludedChildIds.includes(child.id);
-                  return (
-                    <button
-                      key={child.id}
-                      type="button"
-                      onClick={() => toggleChild(child.id)}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
-                        active
-                          ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white border-slate-300 dark:border-slate-600 shadow-2xs'
-                          : 'bg-slate-100/60 dark:bg-slate-900 text-slate-400 dark:text-slate-500 border-slate-200 dark:border-slate-800 opacity-60'
-                      }`}
-                    >
-                      <span
-                        className="w-2.5 h-2.5 rounded-full shrink-0"
-                        style={{ backgroundColor: child.color_hex }}
-                      />
-                      <span>{child.name}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            <div className="flex flex-wrap gap-1.5">
-              {sourcesList.map((src) => {
-                const active = !excludedSources.includes(src.key);
-                return (
-                  <button
-                    key={src.key}
-                    type="button"
-                    onClick={() => toggleSource(src.key)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
-                      active
-                        ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-transparent'
-                        : 'bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-800'
-                    }`}
-                  >
-                    {src.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                if (showCash && !showInKind) return;
-                setShowCash((prev) => !prev);
-              }}
-              className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
-                showCash
-                  ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-transparent'
-                  : 'bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-800'
-              }`}
-            >
-              Geld
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                if (showInKind && !showCash) return;
-                setShowInKind((prev) => !prev);
-              }}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
-                showInKind
-                  ? 'bg-amber-500 text-white border-transparent'
-                  : 'bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-800'
-              }`}
-            >
-              <Package className="w-3.5 h-3.5" />
-              <span>Sachwert</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setOnlyGifts((prev) => !prev)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
-                onlyGifts
-                  ? 'bg-pink-500 text-white border-transparent'
-                  : 'bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-800'
-              }`}
-            >
-              <Gift className="w-3.5 h-3.5" />
-              <span>Geschenk</span>
-            </button>
-
-            <div className="flex items-center gap-1.5">
-              <Calendar className="w-4 h-4 text-slate-400" />
+            {/* Zeitraum direkt sichtbar */}
+            <div className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+              <Calendar className="w-4 h-4 text-slate-400 shrink-0" />
               <select
                 value={timeframe}
                 onChange={(e) => setTimeframe(e.target.value as TimeframeFilter)}
-                className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 focus:outline-none"
+                className="text-xs sm:text-sm font-semibold bg-transparent text-slate-700 dark:text-slate-200 focus:outline-none"
+                aria-label="Zeitraum"
               >
                 <option value="all">Gesamter Zeitraum</option>
                 <option value="this_month">Dieser Monat</option>
@@ -519,8 +486,206 @@ export function DashboardPage() {
                 ))}
               </select>
             </div>
+
+            {/* Kategorien Mehrfachauswahl-Dropdown */}
+            <div className="relative" ref={categoryDropdownRef}>
+              <button
+                type="button"
+                onClick={() => setCategoryDropdownOpen((prev) => !prev)}
+                className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold border transition-colors ${
+                  selectedCategoryIds.length > 0
+                    ? 'bg-blue-600 text-white border-transparent shadow-xs'
+                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-800'
+                }`}
+              >
+                <span>
+                  {selectedCategoryIds.length === 0
+                    ? 'Kategorien (Alle)'
+                    : `Kategorien (${selectedCategoryIds.length})`}
+                </span>
+                <ChevronDown className="w-4 h-4 opacity-75" />
+              </button>
+
+              {categoryDropdownOpen && (
+                <div className="absolute left-0 mt-2 w-64 max-h-72 overflow-y-auto rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl p-2 z-30 space-y-1">
+                  <div className="flex items-center justify-between px-2 py-1 text-xs text-slate-500 dark:text-slate-400 border-b border-slate-100 dark:border-slate-800 mb-1">
+                    <span>Mehrfachauswahl</span>
+                    {selectedCategoryIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedCategoryIds([])}
+                        className="text-blue-600 dark:text-blue-400 font-semibold hover:underline"
+                      >
+                        Alle zeigen
+                      </button>
+                    )}
+                  </div>
+                  {categories.map((cat) => {
+                    const checked = selectedCategoryIds.includes(cat.id);
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => toggleCategory(cat.id)}
+                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-semibold transition-colors ${
+                          checked
+                            ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
+                            : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 truncate">
+                          <CategoryIcon name={cat.icon} className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">{cat.name}</span>
+                        </span>
+                        {checked && <Check className="w-3.5 h-3.5 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Weitere Filter Toggle */}
+            <button
+              type="button"
+              onClick={() => setShowMoreFilters((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold border transition-colors ${
+                showMoreFilters || activeExtraFilterCount > 0
+                  ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-transparent'
+                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800'
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>Weitere Filter</span>
+              {activeExtraFilterCount > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full text-[11px] bg-blue-600 text-white">
+                  {activeExtraFilterCount}
+                </span>
+              )}
+            </button>
           </div>
+
+          {/* Alle Filter zurücksetzen (immer zugänglich) */}
+          <button
+            type="button"
+            onClick={resetAllFilters}
+            disabled={!hasAnyFilter}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border transition-colors ${
+              hasAnyFilter
+                ? 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
+                : 'bg-transparent text-slate-400 dark:text-slate-600 border-slate-200/60 dark:border-slate-800/60 opacity-50 cursor-not-allowed'
+            }`}
+            title="Alle Filter zurücksetzen"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Zurücksetzen</span>
+          </button>
         </div>
+
+        {/* Zugeklappter Bereich: Buckets, Geldquellen, Typ/Geschenk, Zahlungsmittel */}
+        {showMoreFilters && (
+          <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 space-y-3 shadow-xs">
+            {/* Buckets */}
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { id: 'all', label: 'Alle Buckets' },
+                ...bucketsList.map((b) => ({ id: b.key, label: b.label })),
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setBucketFilter(tab.id)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                    bucketFilter === tab.id
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Quellen, Geld/Sachwert/Geschenk & Zahlungsmittel */}
+            <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-100 dark:border-slate-800">
+              {sourcesList.map((src) => {
+                const active = !excludedSources.includes(src.key);
+                return (
+                  <button
+                    key={src.key}
+                    type="button"
+                    onClick={() => toggleSource(src.key)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
+                      active
+                        ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-transparent'
+                        : 'bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    {src.label}
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (showCash && !showInKind) return;
+                  setShowCash((prev) => !prev);
+                }}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
+                  showCash
+                    ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-transparent'
+                    : 'bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700'
+                }`}
+              >
+                Geld
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (showInKind && !showCash) return;
+                  setShowInKind((prev) => !prev);
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
+                  showInKind
+                    ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-transparent'
+                    : 'bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700'
+                }`}
+              >
+                <Package className="w-3.5 h-3.5" />
+                <span>Sachwert</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setOnlyGifts((prev) => !prev)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
+                  onlyGifts
+                    ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-transparent'
+                    : 'bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700'
+                }`}
+              >
+                <Gift className="w-3.5 h-3.5" />
+                <span>Nur Geschenke</span>
+              </button>
+
+              <select
+                value={paymentMethodFilter}
+                onChange={(e) => setPaymentMethodFilter(e.target.value)}
+                className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 focus:outline-none"
+                aria-label="Nach Zahlungsmittel filtern"
+              >
+                <option value="all">Alle Zahlungsmittel</option>
+                {paymentMethodsList.map((pm) => (
+                  <option key={pm.key} value={pm.key}>
+                    {pm.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Charts */}
@@ -539,11 +704,9 @@ export function DashboardPage() {
                   <YAxis tick={{ fontSize: 11 }} />
                   <Tooltip
                     formatter={(val) => formatCurrency(Number(val))}
-                    contentStyle={{
-                      borderRadius: '12px',
-                      border: 'none',
-                      boxShadow: '0 10px 25px rgba(0,0,0,0.15)',
-                    }}
+                    contentStyle={tooltipContentStyle}
+                    labelStyle={tooltipLabelStyle}
+                    cursor={{ fill: 'rgba(148, 163, 184, 0.12)' }}
                   />
                   <Legend />
                   {visibleChildren.map((child) => (
@@ -572,11 +735,9 @@ export function DashboardPage() {
                   <YAxis tick={{ fontSize: 11 }} />
                   <Tooltip
                     formatter={(val) => formatCurrency(Number(val))}
-                    contentStyle={{
-                      borderRadius: '12px',
-                      border: 'none',
-                      boxShadow: '0 10px 25px rgba(0,0,0,0.15)',
-                    }}
+                    contentStyle={tooltipContentStyle}
+                    labelStyle={tooltipLabelStyle}
+                    cursor={{ fill: 'rgba(148, 163, 184, 0.12)' }}
                   />
                   <Legend />
                   {visibleChildren.map((child) => (
@@ -686,16 +847,28 @@ export function DashboardPage() {
                         )}
                         {tx.is_recurring_instance && (
                           <span
-                            className="inline-flex items-center gap-0.5 text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400"
+                            className="inline-flex items-center justify-center p-1 rounded-md bg-emerald-800 dark:bg-emerald-900 text-emerald-50"
                             title="Dauerauftrag"
+                            aria-label="Dauerauftrag"
                           >
-                            <Repeat className="w-3 h-3" /> Abo
+                            <Repeat className="w-3 h-3" />
                           </span>
                         )}
                       </div>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                        {formatDateDE(tx.date)} · {getSourceLabel(tx.source)}
-                        {tx.note ? ` · ${tx.note}` : ''}
+                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5 flex items-center gap-1.5 flex-wrap">
+                        <span>
+                          {formatDateDE(tx.date)} · {getSourceLabel(tx.source)}
+                        </span>
+                        {tx.payment_method && getPaymentMethod(tx.payment_method) && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] font-medium">
+                            <CategoryIcon
+                              name={getPaymentMethod(tx.payment_method)!.icon}
+                              className="w-3 h-3"
+                            />
+                            <span>{getPaymentMethod(tx.payment_method)!.label}</span>
+                          </span>
+                        )}
+                        {tx.note && <span>· {tx.note}</span>}
                       </p>
                     </div>
                   </div>

@@ -38,6 +38,14 @@ CREATE TABLE IF NOT EXISTS public.sources (
   created_at TIMESTAMPTZ DEFAULT now()
 );
 
+-- 2c. Tabelle: payment_methods (Zahlungsmittel)
+CREATE TABLE IF NOT EXISTS public.payment_methods (
+  key TEXT PRIMARY KEY,
+  label TEXT NOT NULL,
+  icon TEXT NOT NULL DEFAULT 'CreditCard',
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+
 -- 3. Tabelle: transactions
 CREATE TABLE IF NOT EXISTS public.transactions (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -45,6 +53,7 @@ CREATE TABLE IF NOT EXISTS public.transactions (
   category_id UUID REFERENCES public.categories(id),
   date DATE NOT NULL DEFAULT CURRENT_DATE,
   source TEXT NOT NULL DEFAULT 'eltern',
+  payment_method TEXT,
   quantity NUMERIC(10,2) NOT NULL DEFAULT 1,
   unit_price NUMERIC(10,2) NOT NULL,
   total_amount NUMERIC(10,2) GENERATED ALWAYS AS (quantity * unit_price) STORED,
@@ -72,6 +81,7 @@ CREATE TABLE IF NOT EXISTS public.recurring_rules (
   title TEXT NOT NULL,
   amount NUMERIC(10,2) NOT NULL,
   source TEXT NOT NULL DEFAULT 'eltern',
+  payment_method TEXT,
   is_in_kind BOOLEAN NOT NULL DEFAULT false,
   is_gift BOOLEAN NOT NULL DEFAULT false,
   interval_months INT NOT NULL DEFAULT 1 CHECK (interval_months >= 1),
@@ -92,6 +102,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
   public.buckets,
   public.categories,
   public.sources,
+  public.payment_methods,
   public.transactions,
   public.recurring_rules
 TO authenticated;
@@ -100,6 +111,7 @@ ALTER TABLE public.children ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.buckets ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.categories ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.sources ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.payment_methods ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.transactions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.recurring_rules ENABLE ROW LEVEL SECURITY;
 
@@ -130,6 +142,14 @@ CREATE POLICY "Authenticated full access on categories"
 DROP POLICY IF EXISTS "Authenticated full access on sources" ON public.sources;
 CREATE POLICY "Authenticated full access on sources"
   ON public.sources
+  FOR ALL
+  TO authenticated
+  USING (true)
+  WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Authenticated full access on payment_methods" ON public.payment_methods;
+CREATE POLICY "Authenticated full access on payment_methods"
+  ON public.payment_methods
   FOR ALL
   TO authenticated
   USING (true)
@@ -192,17 +212,29 @@ CREATE POLICY "Authenticated delete receipts"
 -- ============================================================================
 INSERT INTO public.buckets (key, label)
 VALUES
-  ('alltag', 'Alltag & Konsum'),
-  ('meilenstein', 'Meilensteine'),
+  ('alltag', 'Alltag & Laufendes'),
+  ('meilenstein', 'Wohnen, Studium & Meilensteine'),
   ('urlaub', 'Urlaub'),
-  ('vorsorge', 'Vorsorge & Sparen'),
-  ('foerderung', 'Freizeit & Förderung')
+  ('vorsorge', 'Vorsorge & Sparen')
 ON CONFLICT (key) DO NOTHING;
 
 INSERT INTO public.sources (key, label)
 VALUES
   ('eltern', 'Eltern'),
   ('oma_familie', 'Oma / Familie')
+ON CONFLICT (key) DO NOTHING;
+
+INSERT INTO public.payment_methods (key, label, icon)
+VALUES
+  ('dkb', 'DKB', 'Landmark'),
+  ('revolut', 'Revolut', 'Smartphone'),
+  ('paypal', 'PayPal', 'Wallet'),
+  ('giro', 'Giro', 'Landmark'),
+  ('amex', 'Amex', 'CreditCard'),
+  ('easybank_visa', 'easyBank VISA', 'CreditCard'),
+  ('lh_master', 'LH Master', 'Plane'),
+  ('bar', 'Bar', 'Banknote'),
+  ('kk', 'KK', 'CreditCard')
 ON CONFLICT (key) DO NOTHING;
 
 INSERT INTO public.categories (name, icon, bucket, unit_type, unit_rate, default_amount)
@@ -215,6 +247,8 @@ VALUES
   ('Autonutzung km', 'Car', 'alltag', 'km', 0.25, 20.00),
   ('Autonutzung Tag', 'CalendarDays', 'alltag', 'days', 15.00, 1.00),
   ('Urlaub', 'Plane', 'urlaub', 'eur', 1.00, NULL),
-  ('Zuschuss Oma', 'HeartHandshake', 'alltag', 'eur', 1.00, NULL),
-  ('RV / LV / Sparplan', 'PiggyBank', 'vorsorge', 'eur', 1.00, NULL)
+  ('RV / LV / Sparplan', 'PiggyBank', 'vorsorge', 'eur', 1.00, NULL),
+  ('Kleidung & Shopping', 'Shirt', 'alltag', 'eur', 1.00, NULL),
+  ('Sport, Freizeit & Events', 'Dumbbell', 'alltag', 'eur', 1.00, NULL),
+  ('ToDo', 'Tag', 'alltag', 'eur', 1.00, NULL)
 ON CONFLICT (name) DO NOTHING;

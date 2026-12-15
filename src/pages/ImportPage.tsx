@@ -25,13 +25,22 @@ interface ReviewRow {
   childSelection: string; // child_id or 'BOTH'
   categoryId: string;
   source: TransactionSource;
+  paymentMethod: string;
   isInKind: boolean;
   isGift: boolean;
   direction?: 'zahlung' | 'gutschrift';
 }
 
 export function ImportPage() {
-  const { childrenList, categories, sourcesList, transactions, refreshData, showToast } = useData();
+  const {
+    childrenList,
+    categories,
+    sourcesList,
+    paymentMethodsList,
+    transactions,
+    refreshData,
+    showToast,
+  } = useData();
   const [dragging, setDragging] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -113,6 +122,7 @@ export function ImportPage() {
     const idxKind = colIdx('kind');
     const idxKategorie = colIdx('kategorie');
     const idxQuelle = colIdx('quelle');
+    const idxZahlungsmittel = colIdx('zahlungsmittel');
     const idxSachwert = colIdx('sachwert');
     const idxGeschenk = colIdx('geschenk');
     const idxGesamt = colIdx('gesamtbetrag');
@@ -130,11 +140,15 @@ export function ImportPage() {
       const childName = (cols[idxKind] ?? '').toLowerCase();
       const catName = (cols[idxKategorie] ?? '').toLowerCase();
       const sourceName = (idxQuelle >= 0 ? cols[idxQuelle] ?? '' : '').toLowerCase();
+      const pmName = (idxZahlungsmittel >= 0 ? cols[idxZahlungsmittel] ?? '' : '').toLowerCase();
 
       const matchedChild = childrenList.find((c) => c.name.toLowerCase() === childName);
       const matchedCat = categories.find((c) => c.name.toLowerCase() === catName);
       const matchedSource = sourcesList.find(
         (s) => s.label.toLowerCase() === sourceName || s.key.toLowerCase() === sourceName
+      );
+      const matchedPm = paymentMethodsList.find(
+        (pm) => pm.label.toLowerCase() === pmName || pm.key.toLowerCase() === pmName
       );
 
       const amount =
@@ -161,6 +175,7 @@ export function ImportPage() {
         childSelection: matchedChild?.id ?? defaultChildId,
         categoryId: matchedCat?.id ?? defaultCatId,
         source: matchedSource?.key ?? defaultSourceKey,
+        paymentMethod: matchedPm?.key ?? '',
         isInKind,
         isGift,
       });
@@ -229,6 +244,7 @@ export function ImportPage() {
             item.split_both && childrenList.length >= 2 ? 'BOTH' : validChild,
           categoryId: validCat,
           source: item.source === 'sachwert' ? 'eltern' : item.source || 'eltern',
+          paymentMethod: '',
           isInKind: item.source === 'sachwert',
           isGift: false,
           direction,
@@ -309,6 +325,7 @@ export function ImportPage() {
               category_id: row.categoryId || null,
               date: row.date,
               source: row.source,
+              payment_method: row.paymentMethod || null,
               is_in_kind: row.isInKind,
               is_gift: row.isGift,
               quantity: 1,
@@ -325,6 +342,7 @@ export function ImportPage() {
             category_id: row.categoryId || null,
             date: row.date,
             source: row.source,
+            payment_method: row.paymentMethod || null,
             is_in_kind: row.isInKind,
             is_gift: row.isGift,
             quantity: 1,
@@ -534,7 +552,7 @@ export function ImportPage() {
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                       <select
                         value={row.childSelection}
                         onChange={(e) =>
@@ -578,6 +596,21 @@ export function ImportPage() {
                         {sourcesList.map((src) => (
                           <option key={src.key} value={src.key}>
                             {src.label}
+                          </option>
+                        ))}
+                      </select>
+
+                      <select
+                        value={row.paymentMethod}
+                        onChange={(e) =>
+                          updateRow(row.rowId, { paymentMethod: e.target.value })
+                        }
+                        className="px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-medium"
+                      >
+                        <option value="">Zahlungsmittel (optional)</option>
+                        {paymentMethodsList.map((pm) => (
+                          <option key={pm.key} value={pm.key}>
+                            {pm.label}
                           </option>
                         ))}
                       </select>

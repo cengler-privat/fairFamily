@@ -14,6 +14,13 @@ export interface SourceItem {
   created_at?: string;
 }
 
+export interface PaymentMethodItem {
+  key: string;
+  label: string;
+  icon: string;
+  created_at?: string;
+}
+
 export interface Child {
   id: string;
   name: string;
@@ -38,6 +45,7 @@ export interface Transaction {
   category_id: string | null;
   date: string;
   source: TransactionSource;
+  payment_method: string | null;
   quantity: number;
   unit_price: number;
   total_amount: number;
@@ -57,6 +65,7 @@ export interface RecurringRule {
   title: string;
   amount: number;
   source: TransactionSource;
+  payment_method: string | null;
   is_in_kind: boolean;
   is_gift: boolean;
   interval_months: number;

@@ -12,6 +12,37 @@
   }
 }
 
+/* Abgestimmte Dark-Mode-Farbpaletten (nutzen Tailwind v4 Slate-Variablen inkl. Alpha-Modifikatoren) */
+html.dark[data-dark-theme="midnight"] {
+  --color-slate-950: #060818;
+  --color-slate-900: #0e132b;
+  --color-slate-800: #182147;
+  --color-slate-700: #273369;
+  --color-slate-600: #42508a;
+  --color-blue-600: #6366f1;
+  --color-blue-700: #4f46e5;
+}
+
+html.dark[data-dark-theme="coolgray"] {
+  --color-slate-950: #13171d;
+  --color-slate-900: #1c2128;
+  --color-slate-800: #262d37;
+  --color-slate-700: #343d4a;
+  --color-slate-600: #4c5767;
+  --color-blue-600: #3b82f6;
+  --color-blue-700: #2563eb;
+}
+
+html.dark[data-dark-theme="chromegray"] {
+  --color-slate-950: #202124;
+  --color-slate-900: #292a2d;
+  --color-slate-800: #35363a;
+  --color-slate-700: #44474d;
+  --color-slate-600: #5f6368;
+  --color-blue-600: #4285f4;
+  --color-blue-700: #3367d6;
+}
+
 .pb-safe {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
