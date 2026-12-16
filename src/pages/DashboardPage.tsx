@@ -855,7 +855,7 @@ export function DashboardPage() {
                           </span>
                         )}
                       </div>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5 flex items-center gap-1.5 flex-wrap">
+                      <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 flex items-center gap-1.5 flex-wrap break-words">
                         <span>
                           {formatDateDE(tx.date)} · {getSourceLabel(tx.source)}
                         </span>
@@ -868,8 +868,12 @@ export function DashboardPage() {
                             <span>{getPaymentMethod(tx.payment_method)!.label}</span>
                           </span>
                         )}
-                        {tx.note && <span>· {tx.note}</span>}
-                      </p>
+                        {tx.note && (
+                          <span className="break-words text-slate-600 dark:text-slate-300">
+                            · {tx.note}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
 

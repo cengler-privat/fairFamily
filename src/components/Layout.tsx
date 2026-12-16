@@ -170,7 +170,7 @@ export function Layout({ children, onOpenQuickBooking }: LayoutProps) {
       {/* Mobile Floating "+" Button */}
       <button
         onClick={onOpenQuickBooking}
-        className="md:hidden fixed left-4 bottom-20 z-30 w-14 h-14 rounded-2xl bg-blue-600 hover:bg-blue-700 active:scale-95 text-white shadow-xl shadow-blue-600/35 flex items-center justify-center transition-all"
+        className="md:hidden fixed right-4 bottom-20 z-30 w-14 h-14 rounded-2xl bg-blue-600 hover:bg-blue-700 active:scale-95 text-white shadow-xl shadow-blue-600/35 flex items-center justify-center transition-all"
         aria-label="Neue Buchung"
       >
         <Plus className="w-7 h-7" />
